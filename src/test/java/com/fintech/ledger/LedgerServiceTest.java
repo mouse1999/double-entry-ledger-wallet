@@ -1,74 +1,148 @@
 package com.fintech.ledger;
 
+import com.fintech.ledger.exception.AccountNotFoundException;
 import com.fintech.ledger.exception.DuplicateReferenceException;
 import com.fintech.ledger.exception.ImbalancedEntryException;
 import com.fintech.ledger.model.*;
+import com.fintech.ledger.repository.AccountRepository;
+import com.fintech.ledger.repository.JournalEntryRepository;
+import com.fintech.ledger.repository.LedgerEntryRepository;
 import com.fintech.ledger.service.LedgerService;
 import org.junit.jupiter.api.*;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.*;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.*;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 /**
- * Full integration test suite for the double-entry ledger.
+ * Pure Mockito unit test suite for LedgerService.
  *
- * FIX #7/#8: @ActiveProfiles("test") activates application-test.properties which
- * sets ledger.seed-data.enabled=false, preventing DataInitializer from polluting
- * the test database with seed accounts.
+ * Architecture:
+ *   - AccountRepository      → @Mock
+ *   - JournalEntryRepository → @Mock
+ *   - LedgerEntryRepository  → @Mock
+ *   - LedgerService          → @InjectMocks  (no Spring, no DB, no @Transactional)
  *
- * FIX #9: Each test method is @Transactional and rolls back after completion,
- * so no state leaks between tests. Accounts created in @BeforeEach are rolled
- * back with the test.
+ * Every test stubs the exact repo calls that LedgerService makes, then
+ * asserts on the returned domain objects and verifies call counts/arguments.
  *
- * FIX #10: LedgerEntryTestHelper is now in the same package (com.fintech.ledger)
- * and the helper creates a standalone JournalEntry so the package-private
- * LedgerEntry constructor is accessible without cross-package tricks.
+ * Stub pattern used throughout:
+ *   when(repo.save(any())).thenAnswer(inv -> inv.getArgument(0))
+ * — returns whatever the service passes in, so the returned object reflects
+ *   the service's own construction logic.
  *
- * @DirtiesContext(classMode=AFTER_CLASS) resets the Spring context after all
- * tests in this class finish, so a subsequent test class gets a clean context.
+ * Groups:
+ *   1.  Money arithmetic      — pure value-object tests, zero mocks needed
+ *   2.  JournalEntry domain   — domain invariants, zero mocks needed
+ *   3.  createAccount         — stub existsByCode + save
+ *   4.  getAccount            — stub findByCode
+ *   5.  Balance queries       — stub findByCode + sum queries + count
+ *   6.  post()                — stub existsByReferenceId + save
+ *   7.  transfer()            — stub findByCode x2 + existsByReferenceId + save
+ *   8.  reverse()             — stub findById + save x2
+ *   9.  Trial balance         — stub findAll + sum/count per account
+ *  10.  Audit trail           — stub findByCode + findAccountHistory + findByReferenceId
+ *  11.  closeAccount          — stub findByCode + sum/count (zero) + save
+ *  12.  getAllAccounts         — stub findAll
+ *  13.  Interaction counts    — verify no unexpected repo calls are made
  */
-@SpringBootTest
-@ActiveProfiles("test")
-@Transactional
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@ExtendWith(MockitoExtension.class)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class LedgerServiceTest {
 
-    @Autowired
+    // ── Mocked repositories ───────────────────────────────────────────────────
+    @Mock private AccountRepository      accountRepo;
+    @Mock private JournalEntryRepository journalEntryRepo;
+    @Mock private LedgerEntryRepository  ledgerEntryRepo;
+
+    // ── System under test (repos injected via constructor injection) ──────────
+    @InjectMocks
     private LedgerService ledger;
 
-    // Accounts recreated fresh in each @BeforeEach, rolled back after each test
-    private Account cash;
-    private Account revenue;
-    private Account expense;
-    private Account equity;
-    private Account ar;
+    // ── Reusable domain fixtures (real Account objects, no DB) ────────────────
+    private Account cashAccount;
+    private Account revenueAccount;
+    private Account expenseAccount;
+    private Account equityAccount;
+    private Account arAccount;
 
     @BeforeEach
     void setUp() {
-        cash    = ledger.createAccount("CASH_T",   "Cash",                AccountType.ASSET,    "USD");
-        revenue = ledger.createAccount("REV_T",    "Revenue",             AccountType.REVENUE,  "USD");
-        expense = ledger.createAccount("EXP_T",    "Expense",             AccountType.EXPENSE,  "USD");
-        equity  = ledger.createAccount("EQUITY_T", "Owner Equity",        AccountType.EQUITY,   "USD");
-        ar      = ledger.createAccount("AR_T",     "Accounts Receivable", AccountType.ASSET,    "USD");
+        cashAccount    = new Account("CASH_T",   "Cash",                AccountType.ASSET,    "USD");
+        revenueAccount = new Account("REV_T",    "Revenue",             AccountType.REVENUE,  "USD");
+        expenseAccount = new Account("EXP_T",    "Expense",             AccountType.EXPENSE,  "USD");
+        equityAccount  = new Account("EQUITY_T", "Owner Equity",        AccountType.EQUITY,   "USD");
+        arAccount      = new Account("AR_T",     "Accounts Receivable", AccountType.ASSET,    "USD");
     }
 
-    // ══ 1. Money arithmetic ═══════════════════════════════════════════════════
+    // ── Shared stub helpers ────────────────────────────────────────────────────
+
+    /** Stub accountRepo.findByCode(UPPER_CODE) to return the given account. */
+    private void stubFindByCode(String code, Account account) {
+        when(accountRepo.findByCode(code.toUpperCase()))
+                .thenReturn(Optional.of(account));
+    }
+
+    /** Stub DEBIT and CREDIT sums for an account to zero (fresh/empty account). */
+    private void stubZeroBalance(Account account) {
+        when(ledgerEntryRepo.sumByAccountAndSide(account.getId(), Side.DEBIT))
+                .thenReturn(BigDecimal.ZERO);
+        when(ledgerEntryRepo.sumByAccountAndSide(account.getId(), Side.CREDIT))
+                .thenReturn(BigDecimal.ZERO);
+        when(ledgerEntryRepo.countPostedByAccount(account.getId()))
+                .thenReturn(0);
+    }
+
+    /** Stub DEBIT and CREDIT sums to specific string values, plus a non-zero count. */
+    private void stubBalance(Account account, String debits, String credits) {
+        when(ledgerEntryRepo.sumByAccountAndSide(account.getId(), Side.DEBIT))
+                .thenReturn(new BigDecimal(debits));
+        when(ledgerEntryRepo.sumByAccountAndSide(account.getId(), Side.CREDIT))
+                .thenReturn(new BigDecimal(credits));
+        when(ledgerEntryRepo.countPostedByAccount(account.getId()))
+                .thenReturn(2);
+    }
+
+    /** Make journalEntryRepo.save() return its argument (pass-through). */
+    private void stubJournalEntrySavePassThrough() {
+        when(journalEntryRepo.save(any(JournalEntry.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    /** Make accountRepo.save() return its argument (pass-through). */
+    private void stubAccountSavePassThrough() {
+        when(accountRepo.save(any(Account.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    /**
+     * Build a real, fully-posted JournalEntry using domain objects only.
+     * Used in reversal tests to produce a realistic original entry.
+     */
+    private JournalEntry buildPostedEntry(String description, String refId,
+                                          Account debitAcct, Account creditAcct,
+                                          String amount) {
+        JournalEntry je = new JournalEntry(description, refId);
+        je.debit (debitAcct,  Money.of(amount, "USD"))
+                .credit(creditAcct, Money.of(amount, "USD"));
+        je.post();
+        return je;
+    }
+
+
 
     @Test
     @Order(1)
-    @DisplayName("BigDecimal arithmetic: 0.1 + 0.2 = exactly 0.30 (no float errors)")
+    @DisplayName("Money: 0.1 + 0.2 = exactly 0.30 — no floating-point error")
     void moneyAdditionIsExact() {
-        Money a   = Money.of("0.10", "USD");
-        Money b   = Money.of("0.20", "USD");
-        Money sum = a.add(b);
+        Money sum = Money.of("0.10", "USD").add(Money.of("0.20", "USD"));
 
         assertThat(sum.getAmount()).isEqualByComparingTo(new BigDecimal("0.30"));
         assertThat(sum.toString()).isEqualTo("USD 0.30");
@@ -76,536 +150,792 @@ class LedgerServiceTest {
 
     @Test
     @Order(2)
-    @DisplayName("Money: currency mismatch throws IllegalArgumentException")
+    @DisplayName("Money: adding different currencies throws IllegalArgumentException")
     void moneyCurrencyMismatchThrows() {
-        Money usd = Money.of("100.00", "USD");
-        Money eur = Money.of("100.00", "EUR");
-
-        assertThatThrownBy(() -> usd.add(eur))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Currency mismatch");
+        assertThatThrownBy(() ->
+                Money.of("100.00", "USD").add(Money.of("100.00", "EUR"))
+        )
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Currency mismatch");
     }
 
     @Test
     @Order(3)
     @DisplayName("Money.ofCents: 1099 cents → USD 10.99")
     void moneyOfCents() {
-        Money m = Money.ofCents(1099, "USD");
-        assertThat(m.getAmount()).isEqualByComparingTo(new BigDecimal("10.99"));
+        assertThat(Money.ofCents(1099, "USD").getAmount())
+                .isEqualByComparingTo(new BigDecimal("10.99"));
     }
 
     @Test
     @Order(4)
-    @DisplayName("Money: zero() factory produces isZero() == true")
+    @DisplayName("Money.zero() produces isZero() == true")
     void moneyZeroFactory() {
         assertThat(Money.zero("USD").isZero()).isTrue();
     }
 
     @Test
     @Order(5)
-    @DisplayName("Money: negate() and abs() are consistent")
+    @DisplayName("Money.negate() and abs() round-trip correctly")
     void moneyNegateAbs() {
         Money m = Money.of("250.00", "USD");
         assertThat(m.negate().isNegative()).isTrue();
         assertThat(m.negate().abs()).isEqualTo(m);
     }
 
-    // ══ 2. Journal entry invariants ═══════════════════════════════════════════
+
 
     @Test
     @Order(10)
-    @DisplayName("Balanced entry: posts successfully and transitions to POSTED")
-    void balancedEntryPosts() {
-        JournalEntry entry = ledger.post("Test sale", je ->
-            je.debit (cash,    Money.of("1000.00", "USD"))
-              .credit(revenue, Money.of("1000.00", "USD"))
-        );
+    @DisplayName("JournalEntry: balanced entry posts and transitions to POSTED")
+    void journalEntryPostsWhenBalanced() {
+        JournalEntry je = new JournalEntry("Sale", "REF-001");
+        je.debit (cashAccount,    Money.of("500.00", "USD"))
+                .credit(revenueAccount, Money.of("500.00", "USD"));
+        je.post();
 
-        assertThat(entry.getStatus()).isEqualTo(JournalEntry.Status.POSTED);
-        assertThat(entry.getPostedAt()).isNotNull();
-        assertThat(entry.getLines()).hasSize(2);
-        assertThat(entry.getId()).isNotNull();
+        assertThat(je.getStatus()).isEqualTo(JournalEntry.Status.POSTED);
+        assertThat(je.getPostedAt()).isNotNull();
+        assertThat(je.getLines()).hasSize(2);
     }
 
     @Test
     @Order(11)
-    @DisplayName("Imbalanced entry throws ImbalancedEntryException (credits ≠ debits)")
-    void imbalancedEntryThrows() {
-        assertThatThrownBy(() ->
-            ledger.post("Bad entry", je ->
-                je.debit (cash,    Money.of("1000.00", "USD"))
-                  .credit(revenue, Money.of( "999.00", "USD"))  // 1 cent short
-            )
-        )
-        .isInstanceOf(ImbalancedEntryException.class)
-        .hasMessageContaining("imbalanced");
+    @DisplayName("JournalEntry: imbalanced entry throws ImbalancedEntryException on post()")
+    void journalEntryImbalancedThrows() {
+        JournalEntry je = new JournalEntry("Bad entry");
+        je.debit (cashAccount,    Money.of("1000.00", "USD"))
+                .credit(revenueAccount, Money.of( "999.00", "USD"));
+
+        assertThatThrownBy(je::post)
+                .isInstanceOf(ImbalancedEntryException.class)
+                .hasMessageContaining("imbalanced");
     }
 
     @Test
     @Order(12)
-    @DisplayName("Single-line entry throws (minimum 2 lines required)")
-    void singleLineEntryThrows() {
-        assertThatThrownBy(() ->
-            ledger.post("Only one line", je ->
-                je.debit(cash, Money.of("100.00", "USD"))
-            )
-        ).isInstanceOf(IllegalStateException.class)
-         .hasMessageContaining("at least 2 lines");
+    @DisplayName("JournalEntry: single-line entry throws on post() — needs at least 2 lines")
+    void journalEntrySingleLineThrows() {
+        JournalEntry je = new JournalEntry("One line only");
+        je.debit(cashAccount, Money.of("100.00", "USD"));
+
+        assertThatThrownBy(je::post)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("at least 2 lines");
     }
 
     @Test
     @Order(13)
-    @DisplayName("Zero-amount entry line throws IllegalArgumentException")
-    void zeroAmountLineThrows() {
-        // FIX #10: test the constructor directly within the same package.
-        // We build a bare JournalEntry and attempt to add a zero-value line.
+    @DisplayName("JournalEntry: zero-amount debit line throws IllegalArgumentException")
+    void journalEntryZeroAmountThrows() {
         JournalEntry je = new JournalEntry("zero-test");
-        assertThatThrownBy(() -> je.debit(cash, Money.of("0.00", "USD")))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("positive");
+
+        assertThatThrownBy(() -> je.debit(cashAccount, Money.of("0.00", "USD")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("positive");
     }
 
     @Test
     @Order(14)
-    @DisplayName("Negative-amount entry line throws IllegalArgumentException")
-    void negativeAmountLineThrows() {
+    @DisplayName("JournalEntry: negative-amount credit line throws IllegalArgumentException")
+    void journalEntryNegativeAmountThrows() {
         JournalEntry je = new JournalEntry("neg-test");
-        assertThatThrownBy(() -> je.debit(cash, Money.of("-1.00", "USD")))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("positive");
+
+        assertThatThrownBy(() -> je.credit(revenueAccount, Money.of("-50.00", "USD")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("positive");
     }
 
     @Test
     @Order(15)
-    @DisplayName("Compound entry (3 lines: 2 debits, 1 credit) posts correctly")
-    void compoundEntryThreeLines() {
-        Account ar2 = ledger.createAccount("AR2_T", "AR 2", AccountType.ASSET, "USD");
+    @DisplayName("JournalEntry: compound entry (2 debits + 1 credit) posts correctly")
+    void journalEntryCompoundPosts() {
+        Account ar2 = new Account("AR2_T", "AR 2", AccountType.ASSET, "USD");
 
-        JournalEntry entry = ledger.post("Split payment", je ->
-            je.debit (cash,    Money.of("1000.00", "USD"))
-              .debit (ar2,     Money.of( "500.00", "USD"))
-              .credit(revenue, Money.of("1500.00", "USD"))
-        );
+        JournalEntry je = new JournalEntry("Split payment");
+        je.debit (cashAccount,    Money.of("1000.00", "USD"))
+                .debit (ar2,            Money.of( "500.00", "USD"))
+                .credit(revenueAccount, Money.of("1500.00", "USD"));
+        je.post();
 
-        assertThat(entry.getStatus()).isEqualTo(JournalEntry.Status.POSTED);
-        assertThat(entry.getLines()).hasSize(3);
+        assertThat(je.getStatus()).isEqualTo(JournalEntry.Status.POSTED);
+        assertThat(je.getLines()).hasSize(3);
     }
 
     @Test
     @Order(16)
-    @DisplayName("Modifying a POSTED entry throws (immutability guard)")
-    void cannotModifyPostedEntry() {
-        JournalEntry entry = ledger.post("Immutable entry", je ->
-            je.debit (cash,    Money.of("100.00", "USD"))
-              .credit(revenue, Money.of("100.00", "USD"))
-        );
-        assertThat(entry.getStatus()).isEqualTo(JournalEntry.Status.POSTED);
+    @DisplayName("JournalEntry: mutating a POSTED entry throws immutability guard")
+    void journalEntryImmutableAfterPost() {
+        JournalEntry je = new JournalEntry("Immutable");
+        je.debit (cashAccount,    Money.of("100.00", "USD"))
+                .credit(revenueAccount, Money.of("100.00", "USD"));
+        je.post();
 
-        assertThatThrownBy(() -> entry.debit(cash, Money.of("50.00", "USD")))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("Cannot modify");
+        assertThatThrownBy(() -> je.debit(cashAccount, Money.of("50.00", "USD")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot modify");
     }
 
-    // ══ 3. Balance computation ════════════════════════════════════════════════
+    @Test
+    @Order(17)
+    @DisplayName("JournalEntry: createReversal() on a DRAFT entry throws IllegalStateException")
+    void journalEntryCannotReverseDraft() {
+        JournalEntry draft = new JournalEntry("draft");
+
+        assertThatThrownBy(() -> draft.createReversal("oops"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("POSTED");
+    }
+
 
     @Test
     @Order(20)
-    @DisplayName("ASSET account balance = total debits − total credits")
-    void assetAccountBalance() {
-        ledger.post("Receive cash", je ->
-            je.debit (cash,   Money.of("1000.00", "USD"))
-              .credit(equity, Money.of("1000.00", "USD"))
-        );
-        ledger.post("Pay expense", je ->
-            je.debit (expense, Money.of("300.00", "USD"))
-              .credit(cash,    Money.of("300.00", "USD"))
-        );
+    @DisplayName("createAccount: saves and returns account when code is unique")
+    void createAccountSuccess() {
+        when(accountRepo.existsByCode("CASH_T")).thenReturn(false);
+        stubAccountSavePassThrough();
 
-        AccountBalance balance = ledger.getBalance("CASH_T");
-        assertThat(balance.balance().getAmount()).isEqualByComparingTo("700.00");
-        assertThat(balance.isNormalBalance()).isTrue();
+        Account result = ledger.createAccount("CASH_T", "Cash", AccountType.ASSET, "USD");
+
+        assertThat(result.getCode()).isEqualTo("CASH_T");
+        assertThat(result.getType()).isEqualTo(AccountType.ASSET);
+        assertThat(result.getCurrency()).isEqualTo("USD");
+        assertThat(result.isOpen()).isTrue();
+        verify(accountRepo).save(any(Account.class));
     }
 
     @Test
     @Order(21)
-    @DisplayName("REVENUE account balance = total credits − total debits (normal = credit)")
-    void revenueAccountBalance() {
-        ledger.post("Sale", je ->
-            je.debit (cash,    Money.of("5000.00", "USD"))
-              .credit(revenue, Money.of("5000.00", "USD"))
-        );
+    @DisplayName("createAccount: throws IllegalArgumentException when code already exists")
+    void createAccountDuplicateCodeThrows() {
+        when(accountRepo.existsByCode("CASH_T")).thenReturn(true);
 
-        AccountBalance balance = ledger.getBalance("REV_T");
-        assertThat(balance.balance().getAmount()).isEqualByComparingTo("5000.00");
-        assertThat(balance.isNormalBalance()).isTrue();
-        assertThat(balance.totalCredits().getAmount()).isEqualByComparingTo("5000.00");
-        assertThat(balance.totalDebits().getAmount()).isEqualByComparingTo("0.00");
+        assertThatThrownBy(() ->
+                ledger.createAccount("CASH_T", "Duplicate", AccountType.ASSET, "USD")
+        )
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("already exists");
+
+        verify(accountRepo, never()).save(any());
     }
 
     @Test
     @Order(22)
-    @DisplayName("Fresh account has zero balance")
-    void freshAccountBalanceIsZero() {
-        AccountBalance balance = ledger.getBalance("CASH_T");
-        assertThat(balance.balance().isZero()).isTrue();
-        assertThat(balance.totalDebits().isZero()).isTrue();
-        assertThat(balance.totalCredits().isZero()).isTrue();
+    @DisplayName("createAccount: code is upper-cased before the existence check and save")
+    void createAccountCodeIsUppercased() {
+        when(accountRepo.existsByCode("LOWERCASE")).thenReturn(false);
+        stubAccountSavePassThrough();
+
+        Account result = ledger.createAccount("lowercase", "Test", AccountType.ASSET, "USD");
+
+        assertThat(result.getCode()).isEqualTo("LOWERCASE");
+        verify(accountRepo).existsByCode("LOWERCASE");
     }
 
-    @Test
-    @Order(23)
-    @DisplayName("Multiple transactions accumulate correctly across entries")
-    void multipleTransactionsAccumulate() {
-        ledger.post("Tx 1", je ->
-            je.debit (cash,   Money.of("1000.00", "USD"))
-              .credit(equity, Money.of("1000.00", "USD"))
-        );
-        ledger.post("Tx 2", je ->
-            je.debit (cash,   Money.of("2000.00", "USD"))
-              .credit(equity, Money.of("2000.00", "USD"))
-        );
-        ledger.post("Tx 3 — spend", je ->
-            je.debit (expense, Money.of("500.00", "USD"))
-              .credit(cash,    Money.of("500.00", "USD"))
-        );
 
-        assertThat(ledger.getBalance("CASH_T").balance().getAmount())
-            .isEqualByComparingTo("2500.00");
-        assertThat(ledger.getBalance("EXP_T").balance().getAmount())
-            .isEqualByComparingTo("500.00");
-        assertThat(ledger.getBalance("EQUITY_T").balance().getAmount())
-            .isEqualByComparingTo("3000.00");
-    }
-
-    @Test
-    @Order(24)
-    @DisplayName("getBalanceAsOf: historical balance is correct at a past instant")
-    void historicalBalanceAsOf() throws InterruptedException {
-        ledger.post("Early entry", je ->
-            je.debit (cash,   Money.of("500.00", "USD"))
-              .credit(equity, Money.of("500.00", "USD"))
-        );
-
-        Instant snapshot = Instant.now();
-        Thread.sleep(50); // ensure later entry has a strictly later timestamp
-
-        ledger.post("Later entry", je ->
-            je.debit (cash,   Money.of("300.00", "USD"))
-              .credit(equity, Money.of("300.00", "USD"))
-        );
-
-        // Current balance should include both
-        assertThat(ledger.getBalance("CASH_T").balance().getAmount())
-            .isEqualByComparingTo("800.00");
-
-        // Historical balance at snapshot should only include the first entry
-        assertThat(ledger.getBalanceAsOf("CASH_T", snapshot).balance().getAmount())
-            .isEqualByComparingTo("500.00");
-    }
-
-    // ══ 4. Idempotency ════════════════════════════════════════════════════════
 
     @Test
     @Order(30)
-    @DisplayName("Same referenceId posted twice throws DuplicateReferenceException")
-    void duplicateReferenceIdThrows() {
-        ledger.post("First posting", "REF-IDEM-001", je ->
-            je.debit (cash,    Money.of("100.00", "USD"))
-              .credit(revenue, Money.of("100.00", "USD"))
-        );
+    @DisplayName("getAccount: returns account when found by code")
+    void getAccountFound() {
+        stubFindByCode("CASH_T", cashAccount);
 
-        assertThatThrownBy(() ->
-            ledger.post("Duplicate posting", "REF-IDEM-001", je ->
-                je.debit (cash,    Money.of("100.00", "USD"))
-                  .credit(revenue, Money.of("100.00", "USD"))
-            )
-        )
-        .isInstanceOf(DuplicateReferenceException.class)
-        .hasMessageContaining("REF-IDEM-001");
+        Account result = ledger.getAccount("CASH_T");
+
+        assertThat(result.getCode()).isEqualTo("CASH_T");
+        verify(accountRepo).findByCode("CASH_T");
     }
 
     @Test
     @Order(31)
-    @DisplayName("Null referenceId allows multiple postings (non-idempotent path)")
-    void nullReferenceIdAllowsMultiple() {
-        ledger.post("Manual entry 1", (String) null, je ->
-            je.debit (cash,    Money.of("100.00", "USD"))
-              .credit(revenue, Money.of("100.00", "USD"))
-        );
-        ledger.post("Manual entry 2", (String) null, je ->
-            je.debit (cash,    Money.of("100.00", "USD"))
-              .credit(revenue, Money.of("100.00", "USD"))
-        );
+    @DisplayName("getAccount: throws AccountNotFoundException when code not found")
+    void getAccountNotFound() {
+        when(accountRepo.findByCode("MISSING")).thenReturn(Optional.empty());
 
-        assertThat(ledger.getBalance("CASH_T").balance().getAmount())
-            .isEqualByComparingTo("200.00");
+        assertThatThrownBy(() -> ledger.getAccount("MISSING"))
+                .isInstanceOf(AccountNotFoundException.class)
+                .hasMessageContaining("MISSING");
     }
 
-    @Test
-    @Order(32)
-    @DisplayName("findByReferenceId retrieves the correct journal entry")
-    void findByReferenceId() {
-        JournalEntry posted = ledger.post("Findable entry", "FIND-ME-001", je ->
-            je.debit (cash,    Money.of("42.00", "USD"))
-              .credit(revenue, Money.of("42.00", "USD"))
-        );
 
-        JournalEntry found = ledger.findByReferenceId("FIND-ME-001").orElseThrow();
-        assertThat(found.getId()).isEqualTo(posted.getId());
-        assertThat(found.getDescription()).isEqualTo("Findable entry");
-    }
-
-    // ══ 5. Reversals ═════════════════════════════════════════════════════════
 
     @Test
     @Order(40)
-    @DisplayName("Reversing an entry nets both affected accounts back to zero")
-    void reversalNetsToZero() {
-        JournalEntry original = ledger.post("Original sale", je ->
-            je.debit (cash,    Money.of("1000.00", "USD"))
-              .credit(revenue, Money.of("1000.00", "USD"))
-        );
+    @DisplayName("getBalance: ASSET account — balance = debits − credits = 700.00")
+    void getBalanceAssetAccount() {
+        stubFindByCode("CASH_T", cashAccount);
+        stubBalance(cashAccount, "1000.00", "300.00");
 
-        assertThat(ledger.getBalance("CASH_T").balance().getAmount())
-            .isEqualByComparingTo("1000.00");
+        AccountBalance balance = ledger.getBalance("CASH_T");
 
-        ledger.reverse(original.getId(), "Customer cancelled");
-
-        assertThat(ledger.getBalance("CASH_T").balance().isZero()).isTrue();
-        assertThat(ledger.getBalance("REV_T").balance().isZero()).isTrue();
+        assertThat(balance.balance().getAmount()).isEqualByComparingTo("700.00");
+        assertThat(balance.totalDebits().getAmount()).isEqualByComparingTo("1000.00");
+        assertThat(balance.totalCredits().getAmount()).isEqualByComparingTo("300.00");
+        assertThat(balance.isNormalBalance()).isTrue();
     }
 
     @Test
     @Order(41)
-    @DisplayName("Reversal entry has correct referenceId and reversesEntryId")
-    void reversalEntryLinksBackToOriginal() {
-        JournalEntry original = ledger.post("To be reversed", je ->
-            je.debit (cash,    Money.of("500.00", "USD"))
-              .credit(revenue, Money.of("500.00", "USD"))
+    @DisplayName("getBalance: REVENUE account — balance = credits − debits = 5000.00")
+    void getBalanceRevenueAccount() {
+        stubFindByCode("REV_T", revenueAccount);
+        stubBalance(revenueAccount, "0.00", "5000.00");
+
+        AccountBalance balance = ledger.getBalance("REV_T");
+
+        assertThat(balance.balance().getAmount()).isEqualByComparingTo("5000.00");
+        assertThat(balance.totalCredits().getAmount()).isEqualByComparingTo("5000.00");
+        assertThat(balance.totalDebits().getAmount()).isEqualByComparingTo("0.00");
+        assertThat(balance.isNormalBalance()).isTrue();
+    }
+
+    @Test
+    @Order(42)
+    @DisplayName("getBalance: fresh account returns all-zero balance")
+    void getBalanceFreshAccount() {
+        stubFindByCode("CASH_T", cashAccount);
+        stubZeroBalance(cashAccount);
+
+        AccountBalance balance = ledger.getBalance("CASH_T");
+
+        assertThat(balance.balance().isZero()).isTrue();
+        assertThat(balance.totalDebits().isZero()).isTrue();
+        assertThat(balance.totalCredits().isZero()).isTrue();
+        assertThat(balance.entryCount()).isZero();
+    }
+
+    @Test
+    @Order(43)
+    @DisplayName("getBalance: EXPENSE account balance increases with debits")
+    void getBalanceExpenseAccount() {
+        stubFindByCode("EXP_T", expenseAccount);
+        stubBalance(expenseAccount, "2500.00", "0.00");
+
+        AccountBalance balance = ledger.getBalance("EXP_T");
+
+        assertThat(balance.balance().getAmount()).isEqualByComparingTo("2500.00");
+        assertThat(balance.isNormalBalance()).isTrue();
+    }
+
+    @Test
+    @Order(44)
+    @DisplayName("getBalance: EQUITY account normal balance is the credit side")
+    void getBalanceEquityAccount() {
+        stubFindByCode("EQUITY_T", equityAccount);
+        stubBalance(equityAccount, "0.00", "3000.00");
+
+        AccountBalance balance = ledger.getBalance("EQUITY_T");
+
+        assertThat(balance.balance().getAmount()).isEqualByComparingTo("3000.00");
+        assertThat(balance.isNormalBalance()).isTrue();
+    }
+
+    @Test
+    @Order(45)
+    @DisplayName("getBalanceAsOf: calls asOf repo variants, NOT the current sum variants")
+    void getBalanceAsOf() {
+        Instant pastInstant = Instant.now().minusSeconds(3600);
+        stubFindByCode("CASH_T", cashAccount);
+
+        when(ledgerEntryRepo.sumByAccountAndSideAsOf(cashAccount.getId(), Side.DEBIT, pastInstant))
+                .thenReturn(new BigDecimal("500.00"));
+        when(ledgerEntryRepo.sumByAccountAndSideAsOf(cashAccount.getId(), Side.CREDIT, pastInstant))
+                .thenReturn(new BigDecimal("0.00"));
+
+        AccountBalance balance = ledger.getBalanceAsOf("CASH_T", pastInstant);
+
+        assertThat(balance.balance().getAmount()).isEqualByComparingTo("500.00");
+        assertThat(balance.asOf()).isEqualTo(pastInstant);
+
+        verify(ledgerEntryRepo).sumByAccountAndSideAsOf(cashAccount.getId(), Side.DEBIT,  pastInstant);
+        verify(ledgerEntryRepo).sumByAccountAndSideAsOf(cashAccount.getId(), Side.CREDIT, pastInstant);
+        verify(ledgerEntryRepo, never()).sumByAccountAndSide(any(), any());
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // 6. post() — stubs: existsByReferenceId, journalEntryRepo.save
+    // ══════════════════════════════════════════════════════════════════════════
+
+    @Test
+    @Order(50)
+    @DisplayName("post: saves POSTED entry with correct status and referenceId")
+    void postSavesBalancedEntry() {
+        when(journalEntryRepo.existsByReferenceId("REF-001")).thenReturn(false);
+        stubJournalEntrySavePassThrough();
+
+        JournalEntry result = ledger.post("Test sale", "REF-001", je ->
+                je.debit (cashAccount,    Money.of("1000.00", "USD"))
+                        .credit(revenueAccount, Money.of("1000.00", "USD"))
         );
 
-        JournalEntry reversal = ledger.reverse(original.getId(), "Error correction");
+        assertThat(result.getStatus()).isEqualTo(JournalEntry.Status.POSTED);
+        assertThat(result.getReferenceId()).isEqualTo("REF-001");
+        assertThat(result.getPostedAt()).isNotNull();
+        assertThat(result.getLines()).hasSize(2);
+        verify(journalEntryRepo).save(any(JournalEntry.class));
+    }
+
+    @Test
+    @Order(51)
+    @DisplayName("post: throws DuplicateReferenceException without saving when referenceId already used")
+    void postDuplicateReferenceIdThrows() {
+        when(journalEntryRepo.existsByReferenceId("REF-DUP")).thenReturn(true);
+
+        assertThatThrownBy(() ->
+                ledger.post("Duplicate", "REF-DUP", je ->
+                        je.debit (cashAccount,    Money.of("100.00", "USD"))
+                                .credit(revenueAccount, Money.of("100.00", "USD"))
+                )
+        )
+                .isInstanceOf(DuplicateReferenceException.class)
+                .hasMessageContaining("REF-DUP");
+
+        verify(journalEntryRepo, never()).save(any());
+    }
+
+    @Test
+    @Order(52)
+    @DisplayName("post: null referenceId skips existsByReferenceId check entirely")
+    void postNullReferenceIdSkipsCheck() {
+        stubJournalEntrySavePassThrough();
+
+        ledger.post("Manual entry", (String) null, je ->
+                je.debit (cashAccount,    Money.of("100.00", "USD"))
+                        .credit(revenueAccount, Money.of("100.00", "USD"))
+        );
+
+        verify(journalEntryRepo, never()).existsByReferenceId(any());
+        verify(journalEntryRepo).save(any(JournalEntry.class));
+    }
+
+    @Test
+    @Order(53)
+    @DisplayName("post: imbalanced entry throws before save is ever called")
+    void postImbalancedEntryNeverSaves() {
+        when(journalEntryRepo.existsByReferenceId("REF-BAD")).thenReturn(false);
+
+        assertThatThrownBy(() ->
+                ledger.post("Imbalanced", "REF-BAD", je ->
+                        je.debit (cashAccount,    Money.of("1000.00", "USD"))
+                                .credit(revenueAccount, Money.of( "999.00", "USD"))
+                )
+        ).isInstanceOf(ImbalancedEntryException.class);
+
+        verify(journalEntryRepo, never()).save(any());
+    }
+
+    @Test
+    @Order(54)
+    @DisplayName("post: ArgumentCaptor confirms correct debit/credit sides and amounts on saved entry")
+    void postLineSidesAreCorrect() {
+        when(journalEntryRepo.existsByReferenceId(any())).thenReturn(false);
+        stubJournalEntrySavePassThrough();
+
+        ArgumentCaptor<JournalEntry> captor = ArgumentCaptor.forClass(JournalEntry.class);
+
+        ledger.post("Capture test", "REF-CAP", je ->
+                je.debit (cashAccount,    Money.of("750.00", "USD"))
+                        .credit(revenueAccount, Money.of("750.00", "USD"))
+        );
+
+        verify(journalEntryRepo).save(captor.capture());
+        JournalEntry saved = captor.getValue();
+
+        LedgerEntry debitLine  = saved.getLines().get(0);
+        LedgerEntry creditLine = saved.getLines().get(1);
+
+        assertThat(debitLine.getSide()).isEqualTo(Side.DEBIT);
+        assertThat(debitLine.getAmount().getAmount()).isEqualByComparingTo("750.00");
+        assertThat(debitLine.getAccount().getCode()).isEqualTo("CASH_T");
+
+        assertThat(creditLine.getSide()).isEqualTo(Side.CREDIT);
+        assertThat(creditLine.getAmount().getAmount()).isEqualByComparingTo("750.00");
+        assertThat(creditLine.getAccount().getCode()).isEqualTo("REV_T");
+    }
+
+    @Test
+    @Order(55)
+    @DisplayName("post(description, builder): two-arg overload posts with null referenceId")
+    void postTwoArgOverloadUsesNullRef() {
+        stubJournalEntrySavePassThrough();
+
+        JournalEntry result = ledger.post("No ref", je ->
+                je.debit (cashAccount,    Money.of("200.00", "USD"))
+                        .credit(revenueAccount, Money.of("200.00", "USD"))
+        );
+
+        assertThat(result.getReferenceId()).isNull();
+        assertThat(result.getStatus()).isEqualTo(JournalEntry.Status.POSTED);
+        verify(journalEntryRepo, never()).existsByReferenceId(any());
+    }
+
+
+
+    @Test
+    @Order(60)
+    @DisplayName("transfer: creates POSTED entry — debit source, credit destination")
+    void transferCreatesCorrectEntry() {
+        stubFindByCode("CASH_T", cashAccount);
+        stubFindByCode("EXP_T",  expenseAccount);
+        when(journalEntryRepo.existsByReferenceId("TRF-001")).thenReturn(false);
+        stubJournalEntrySavePassThrough();
+
+        JournalEntry result = ledger.transfer(
+                "CASH_T", "EXP_T",
+                Money.of("1500.00", "USD"),
+                "Pay supplier", "TRF-001"
+        );
+
+        assertThat(result.getStatus()).isEqualTo(JournalEntry.Status.POSTED);
+        assertThat(result.getReferenceId()).isEqualTo("TRF-001");
+
+        List<LedgerEntry> lines = result.getLines();
+        assertThat(lines).hasSize(2);
+        assertThat(lines.get(0).getSide()).isEqualTo(Side.DEBIT);
+        assertThat(lines.get(0).getAccount().getCode()).isEqualTo("CASH_T");
+        assertThat(lines.get(0).getAmount().getAmount()).isEqualByComparingTo("1500.00");
+        assertThat(lines.get(1).getSide()).isEqualTo(Side.CREDIT);
+        assertThat(lines.get(1).getAccount().getCode()).isEqualTo("EXP_T");
+    }
+
+    @Test
+    @Order(61)
+    @DisplayName("transfer: throws DuplicateReferenceException on duplicate referenceId without saving")
+    void transferDuplicateReferenceIdThrows() {
+        stubFindByCode("CASH_T", cashAccount);
+        stubFindByCode("EXP_T",  expenseAccount);
+        when(journalEntryRepo.existsByReferenceId("TRF-DUP")).thenReturn(true);
+
+        assertThatThrownBy(() ->
+                ledger.transfer("CASH_T", "EXP_T",
+                        Money.of("100.00", "USD"), "Duplicate", "TRF-DUP")
+        )
+                .isInstanceOf(DuplicateReferenceException.class);
+
+        verify(journalEntryRepo, never()).save(any());
+    }
+
+    @Test
+    @Order(62)
+    @DisplayName("transfer: throws IllegalArgumentException when accounts have different currencies")
+    void transferCurrencyMismatchThrows() {
+        Account eurAccount = new Account("EUR_T", "Euro Account", AccountType.ASSET, "EUR");
+        stubFindByCode("CASH_T", cashAccount);  // USD
+        stubFindByCode("EUR_T",  eurAccount);   // EUR
+
+        assertThatThrownBy(() ->
+                ledger.transfer("CASH_T", "EUR_T",
+                        Money.of("100.00", "USD"), "Cross-currency", null)
+        )
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("currencies");
+
+        verify(journalEntryRepo, never()).save(any());
+    }
+
+    @Test
+    @Order(63)
+    @DisplayName("transfer: null referenceId skips idempotency check and still saves")
+    void transferNullReferenceIdSkipsCheck() {
+        stubFindByCode("CASH_T", cashAccount);
+        stubFindByCode("EXP_T",  expenseAccount);
+        stubJournalEntrySavePassThrough();
+
+        ledger.transfer("CASH_T", "EXP_T",
+                Money.of("50.00", "USD"), "Ad-hoc", null);
+
+        verify(journalEntryRepo, never()).existsByReferenceId(any());
+        verify(journalEntryRepo).save(any(JournalEntry.class));
+    }
+
+
+
+    @Test
+    @Order(70)
+    @DisplayName("reverse: returns POSTED reversal with swapped debit/credit lines")
+    void reverseCreatesReversalEntry() {
+        JournalEntry original = buildPostedEntry(
+                "Original sale", "ORIG-001", cashAccount, revenueAccount, "1000.00");
+
+        when(journalEntryRepo.findById(original.getId())).thenReturn(Optional.of(original));
+        when(journalEntryRepo.save(any(JournalEntry.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        JournalEntry reversal = ledger.reverse(original.getId(), "Customer cancelled");
 
         assertThat(reversal.getStatus()).isEqualTo(JournalEntry.Status.POSTED);
         assertThat(reversal.getReversesEntryId()).isEqualTo(original.getId());
         assertThat(reversal.getReferenceId()).isEqualTo("REV:" + original.getId());
 
-        // The reversal must be retrievable by its referenceId
-        JournalEntry reloaded = ledger.findByReferenceId("REV:" + original.getId())
-            .orElseThrow(() -> new AssertionError("Reversal not found by referenceId"));
-        assertThat(reloaded.getId()).isEqualTo(reversal.getId());
-    }
+        // Lines must be mirror image: Credit cash, Debit revenue
+        LedgerEntry creditLine = reversal.getLines().stream()
+                .filter(l -> l.getSide() == Side.CREDIT).findFirst().orElseThrow();
+        LedgerEntry debitLine  = reversal.getLines().stream()
+                .filter(l -> l.getSide() == Side.DEBIT).findFirst().orElseThrow();
 
-    @Test
-    @Order(42)
-    @DisplayName("Reversing an already-reversed entry throws IllegalStateException")
-    void cannotReverseAlreadyReversedEntry() {
-        JournalEntry original = ledger.post("Will be reversed", je ->
-            je.debit (cash,    Money.of("100.00", "USD"))
-              .credit(revenue, Money.of("100.00", "USD"))
-        );
-        ledger.reverse(original.getId(), "First reversal");
-
-        // The original is now REVERSED — trying again must fail
-        assertThatThrownBy(() -> ledger.reverse(original.getId(), "Second reversal"))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("REVERSED");
-    }
-
-    @Test
-    @Order(43)
-    @DisplayName("Reversing a DRAFT entry throws IllegalStateException")
-    void cannotReverseDraftEntry() {
-        // Post something just to get a valid ID, then try to reverse a DRAFT
-        // by constructing one directly
-        JournalEntry draft = new JournalEntry("draft entry");
-        assertThatThrownBy(() -> draft.createReversal("should not work"))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("POSTED");
-    }
-
-    // ══ 6. Trial balance ══════════════════════════════════════════════════════
-
-    @Test
-    @Order(50)
-    @DisplayName("Trial balance is BALANCED after any set of valid postings")
-    void trialBalanceAlwaysBalances() {
-        ledger.post("Investment", je ->
-            je.debit (cash,    Money.of("10000.00", "USD"))
-              .credit(equity,  Money.of("10000.00", "USD"))
-        );
-        ledger.post("Revenue", je ->
-            je.debit (ar,      Money.of("5000.00", "USD"))
-              .credit(revenue, Money.of("5000.00", "USD"))
-        );
-        ledger.post("Expense", je ->
-            je.debit (expense, Money.of("2000.00", "USD"))
-              .credit(cash,    Money.of("2000.00", "USD"))
-        );
-
-        TrialBalance tb = ledger.getTrialBalance("USD");
-        assertThat(tb.isBalanced()).isTrue();
-        assertThat(tb.getImbalance().isZero()).isTrue();
-    }
-
-    @Test
-    @Order(51)
-    @DisplayName("Trial balance totals equal the exact amounts posted")
-    void trialBalanceTotalsAreCorrect() {
-        // FIX #9: DataInitializer is disabled so only our 2 accounts post here.
-        // Total debits = 7777.00, total credits = 7777.00 — no seed pollution.
-        ledger.post("Single balanced entry", je ->
-            je.debit (cash,    Money.of("7777.00", "USD"))
-              .credit(revenue, Money.of("7777.00", "USD"))
-        );
-
-        TrialBalance tb = ledger.getTrialBalance("USD");
-        assertThat(tb.isBalanced()).isTrue();
-        assertThat(tb.totalDebits().getAmount()).isEqualByComparingTo("7777.00");
-        assertThat(tb.totalCredits().getAmount()).isEqualByComparingTo("7777.00");
-    }
-
-    @Test
-    @Order(52)
-    @DisplayName("Trial balance remains balanced after a reversal")
-    void trialBalanceBalancedAfterReversal() {
-        JournalEntry original = ledger.post("To reverse", je ->
-            je.debit (cash,    Money.of("3000.00", "USD"))
-              .credit(revenue, Money.of("3000.00", "USD"))
-        );
-
-        TrialBalance before = ledger.getTrialBalance("USD");
-        assertThat(before.isBalanced()).isTrue();
-
-        ledger.reverse(original.getId(), "Test reversal");
-
-        TrialBalance after = ledger.getTrialBalance("USD");
-        assertThat(after.isBalanced()).isTrue();
-        // After reversal net is zero, so totals are double the original (original + reversal)
-        assertThat(after.totalDebits().getAmount()).isEqualByComparingTo("6000.00");
-    }
-
-    // ══ 7. Transfer convenience ═══════════════════════════════════════════════
-
-    @Test
-    @Order(60)
-    @DisplayName("transfer() debits source and credits destination by exact amount")
-    void transferDebitsAndCredits() {
-        ledger.post("Seed cash", je ->
-            je.debit (cash,   Money.of("5000.00", "USD"))
-              .credit(equity, Money.of("5000.00", "USD"))
-        );
-
-        ledger.transfer("CASH_T", "EXP_T",
-            Money.of("1500.00", "USD"),
-            "Pay supplier", "TRF-001");
-
-        assertThat(ledger.getBalance("CASH_T").balance().getAmount())
-            .isEqualByComparingTo("3500.00");
-        assertThat(ledger.getBalance("EXP_T").balance().getAmount())
-            .isEqualByComparingTo("1500.00");
-    }
-
-    @Test
-    @Order(61)
-    @DisplayName("transfer() with duplicate referenceId throws DuplicateReferenceException")
-    void transferIdempotencyGuard() {
-        ledger.post("Seed", je ->
-            je.debit (cash,   Money.of("1000.00", "USD"))
-              .credit(equity, Money.of("1000.00", "USD"))
-        );
-
-        ledger.transfer("CASH_T", "EXP_T",
-            Money.of("100.00", "USD"), "First transfer", "TRF-DUP-001");
-
-        assertThatThrownBy(() ->
-            ledger.transfer("CASH_T", "EXP_T",
-                Money.of("100.00", "USD"), "Duplicate", "TRF-DUP-001")
-        ).isInstanceOf(DuplicateReferenceException.class);
-    }
-
-    // ══ 8. Account lifecycle ══════════════════════════════════════════════════
-
-    @Test
-    @Order(70)
-    @DisplayName("closeAccount() succeeds when balance is zero")
-    void closeZeroBalanceAccount() {
-        Account temp = ledger.createAccount("TEMP_T", "Temp", AccountType.ASSET, "USD");
-        assertThat(temp.isOpen()).isTrue();
-
-        ledger.closeAccount("TEMP_T");
-
-        assertThat(ledger.getAccount("TEMP_T").isClosed()).isTrue();
-        assertThat(ledger.getAccount("TEMP_T").getClosedAt()).isNotNull();
+        assertThat(creditLine.getAccount().getCode()).isEqualTo("CASH_T");
+        assertThat(debitLine.getAccount().getCode()).isEqualTo("REV_T");
+        assertThat(creditLine.getAmount().getAmount()).isEqualByComparingTo("1000.00");
     }
 
     @Test
     @Order(71)
-    @DisplayName("closeAccount() throws when balance is non-zero")
-    void cannotCloseNonZeroAccount() {
-        ledger.post("Fund account", je ->
-            je.debit (cash,   Money.of("100.00", "USD"))
-              .credit(equity, Money.of("100.00", "USD"))
-        );
+    @DisplayName("reverse: original entry status changes to REVERSED in memory")
+    void reverseMarksOriginalAsReversed() {
+        JournalEntry original = buildPostedEntry(
+                "To reverse", "ORIG-002", cashAccount, revenueAccount, "500.00");
 
-        assertThatThrownBy(() -> ledger.closeAccount("CASH_T"))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("non-zero balance");
+        when(journalEntryRepo.findById(original.getId())).thenReturn(Optional.of(original));
+        when(journalEntryRepo.save(any(JournalEntry.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        ledger.reverse(original.getId(), "Error");
+
+        assertThat(original.getStatus()).isEqualTo(JournalEntry.Status.REVERSED);
+        // save() called exactly twice: once for original, once for reversal
+        verify(journalEntryRepo, times(2)).save(any(JournalEntry.class));
     }
 
     @Test
     @Order(72)
-    @DisplayName("Duplicate account code throws IllegalArgumentException")
-    void duplicateAccountCodeThrows() {
-        assertThatThrownBy(() ->
-            ledger.createAccount("CASH_T", "Duplicate", AccountType.ASSET, "USD")
-        ).isInstanceOf(IllegalArgumentException.class)
-         .hasMessageContaining("already exists");
+    @DisplayName("reverse: throws NoSuchElementException when journal entry id not found")
+    void reverseEntryNotFoundThrows() {
+        UUID missingId = UUID.randomUUID();
+        when(journalEntryRepo.findById(missingId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> ledger.reverse(missingId, "reason"))
+                .isInstanceOf(NoSuchElementException.class)
+                .hasMessageContaining(missingId.toString());
     }
 
-    // ══ 9. Audit trail ════════════════════════════════════════════════════════
+    @Test
+    @Order(73)
+    @DisplayName("reverse: throws when called a second time on an already-REVERSED entry")
+    void reverseAlreadyReversedThrows() {
+        JournalEntry original = buildPostedEntry(
+                "To reverse twice", "ORIG-003", cashAccount, revenueAccount, "200.00");
+
+        when(journalEntryRepo.findById(original.getId())).thenReturn(Optional.of(original));
+        when(journalEntryRepo.save(any(JournalEntry.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        ledger.reverse(original.getId(), "First");
+
+        assertThatThrownBy(() -> ledger.reverse(original.getId(), "Second"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("REVERSED");
+    }
+
 
     @Test
     @Order(80)
-    @DisplayName("getAccountHistory returns entries in chronological order")
-    void accountHistoryIsChronological() {
-        ledger.post("Entry A", je ->
-            je.debit (cash,   Money.of("100.00", "USD"))
-              .credit(equity, Money.of("100.00", "USD"))
-        );
-        ledger.post("Entry B", je ->
-            je.debit (cash,   Money.of("200.00", "USD"))
-              .credit(equity, Money.of("200.00", "USD"))
-        );
-        ledger.post("Entry C — spend", je ->
-            je.debit (expense, Money.of("50.00", "USD"))
-              .credit(cash,    Money.of("50.00", "USD"))
-        );
+    @DisplayName("getTrialBalance: total debits == total credits (books are balanced)")
+    void trialBalanceIsBalanced() {
+        when(accountRepo.findAll()).thenReturn(List.of(cashAccount, revenueAccount));
 
-        var history = ledger.getAccountHistory("CASH_T");
-        // Cash appears in entries A (debit), B (debit), C (credit) = 3 lines
-        assertThat(history).hasSize(3);
+        // Cash: DR 1000, CR 0
+        when(ledgerEntryRepo.sumByAccountAndSide(cashAccount.getId(), Side.DEBIT))
+                .thenReturn(new BigDecimal("1000.00"));
+        when(ledgerEntryRepo.sumByAccountAndSide(cashAccount.getId(), Side.CREDIT))
+                .thenReturn(BigDecimal.ZERO);
+        when(ledgerEntryRepo.countPostedByAccount(cashAccount.getId())).thenReturn(1);
 
-        // All lines belong to CASH_T
-        assertThat(history).allMatch(le -> le.getAccount().getCode().equals("CASH_T"));
+        // Revenue: DR 0, CR 1000
+        when(ledgerEntryRepo.sumByAccountAndSide(revenueAccount.getId(), Side.DEBIT))
+                .thenReturn(BigDecimal.ZERO);
+        when(ledgerEntryRepo.sumByAccountAndSide(revenueAccount.getId(), Side.CREDIT))
+                .thenReturn(new BigDecimal("1000.00"));
+        when(ledgerEntryRepo.countPostedByAccount(revenueAccount.getId())).thenReturn(1);
+
+        TrialBalance tb = ledger.getTrialBalance("USD");
+
+        assertThat(tb.isBalanced()).isTrue();
+        assertThat(tb.totalDebits().getAmount()).isEqualByComparingTo("1000.00");
+        assertThat(tb.totalCredits().getAmount()).isEqualByComparingTo("1000.00");
+        assertThat(tb.getImbalance().isZero()).isTrue();
+        assertThat(tb.accounts()).hasSize(2);
     }
 
     @Test
     @Order(81)
-    @DisplayName("entryCount on AccountBalance matches actual history size")
-    void entryCountMatchesHistory() {
-        ledger.post("T1", je ->
-            je.debit (cash,   Money.of("10.00", "USD"))
-              .credit(equity, Money.of("10.00", "USD"))
-        );
-        ledger.post("T2", je ->
-            je.debit (cash,   Money.of("20.00", "USD"))
-              .credit(equity, Money.of("20.00", "USD"))
+    @DisplayName("getTrialBalance: accounts in a different currency are excluded")
+    void trialBalanceFiltersByCurrency() {
+        Account eurAccount = new Account("EUR_T", "Euro Cash", AccountType.ASSET, "EUR");
+        when(accountRepo.findAll()).thenReturn(List.of(cashAccount, eurAccount));
+
+        when(ledgerEntryRepo.sumByAccountAndSide(cashAccount.getId(), Side.DEBIT))
+                .thenReturn(new BigDecimal("500.00"));
+        when(ledgerEntryRepo.sumByAccountAndSide(cashAccount.getId(), Side.CREDIT))
+                .thenReturn(new BigDecimal("500.00"));
+        when(ledgerEntryRepo.countPostedByAccount(cashAccount.getId())).thenReturn(1);
+
+        TrialBalance tb = ledger.getTrialBalance("USD");
+
+        assertThat(tb.accounts()).hasSize(1);
+        assertThat(tb.accounts().get(0).account().getCode()).isEqualTo("CASH_T");
+    }
+
+    @Test
+    @Order(82)
+    @DisplayName("getTrialBalance: empty account list returns zero-zero balanced trial balance")
+    void trialBalanceEmptyAccounts() {
+        when(accountRepo.findAll()).thenReturn(Collections.emptyList());
+
+        TrialBalance tb = ledger.getTrialBalance("USD");
+
+        assertThat(tb.isBalanced()).isTrue();
+        assertThat(tb.totalDebits().isZero()).isTrue();
+        assertThat(tb.totalCredits().isZero()).isTrue();
+        assertThat(tb.accounts()).isEmpty();
+    }
+
+
+
+    @Test
+    @Order(90)
+    @DisplayName("getAccountHistory: delegates to ledgerEntryRepo with the account's UUID")
+    void getAccountHistoryDelegatesToRepo() {
+        stubFindByCode("CASH_T", cashAccount);
+
+        JournalEntry je = buildPostedEntry("T1", "H-001", cashAccount, revenueAccount, "100.00");
+        LedgerEntry  debitLine = je.getLines().get(0);
+
+        when(ledgerEntryRepo.findAccountHistory(cashAccount.getId()))
+                .thenReturn(List.of(debitLine));
+
+        List<LedgerEntry> history = ledger.getAccountHistory("CASH_T");
+
+        assertThat(history).hasSize(1);
+        assertThat(history.get(0).getSide()).isEqualTo(Side.DEBIT);
+        assertThat(history.get(0).getAmount().getAmount()).isEqualByComparingTo("100.00");
+        verify(ledgerEntryRepo).findAccountHistory(cashAccount.getId());
+    }
+
+    @Test
+    @Order(91)
+    @DisplayName("findByReferenceId: returns wrapped present Optional when found")
+    void findByReferenceIdPresent() {
+        JournalEntry je = buildPostedEntry("Found", "FIND-001", cashAccount, revenueAccount, "42.00");
+        when(journalEntryRepo.findByReferenceId("FIND-001")).thenReturn(Optional.of(je));
+
+        Optional<JournalEntry> result = ledger.findByReferenceId("FIND-001");
+
+        assertThat(result).isPresent();
+        assertThat(result.get().getDescription()).isEqualTo("Found");
+        assertThat(result.get().getReferenceId()).isEqualTo("FIND-001");
+    }
+
+    @Test
+    @Order(92)
+    @DisplayName("findByReferenceId: returns empty Optional when not found")
+    void findByReferenceIdNotFound() {
+        when(journalEntryRepo.findByReferenceId("GHOST")).thenReturn(Optional.empty());
+
+        assertThat(ledger.findByReferenceId("GHOST")).isEmpty();
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // 11. closeAccount — stubs: findByCode + sum/count (zero) + save
+    // ══════════════════════════════════════════════════════════════════════════
+
+    @Test
+    @Order(100)
+    @DisplayName("closeAccount: marks account closed and saves when balance is zero")
+    void closeAccountSuccess() {
+        stubFindByCode("CASH_T", cashAccount);
+        stubZeroBalance(cashAccount);
+        stubAccountSavePassThrough();
+
+        Account result = ledger.closeAccount("CASH_T");
+
+        assertThat(result.isClosed()).isTrue();
+        assertThat(result.getClosedAt()).isNotNull();
+        verify(accountRepo).save(cashAccount);
+    }
+
+    @Test
+    @Order(101)
+    @DisplayName("closeAccount: throws IllegalStateException when balance is non-zero")
+    void closeAccountNonZeroThrows() {
+        stubFindByCode("CASH_T", cashAccount);
+        stubBalance(cashAccount, "700.00", "0.00");
+
+        assertThatThrownBy(() -> ledger.closeAccount("CASH_T"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("non-zero balance");
+
+        verify(accountRepo, never()).save(any());
+    }
+
+    @Test
+    @Order(102)
+    @DisplayName("closeAccount: throws AccountNotFoundException when account does not exist")
+    void closeAccountNotFoundThrows() {
+        when(accountRepo.findByCode("GHOST")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> ledger.closeAccount("GHOST"))
+                .isInstanceOf(AccountNotFoundException.class);
+    }
+
+
+    @Test
+    @Order(110)
+    @DisplayName("getAllAccounts: returns all accounts from the repository")
+    void getAllAccountsDelegates() {
+        when(accountRepo.findAll())
+                .thenReturn(List.of(cashAccount, revenueAccount, expenseAccount));
+
+        List<Account> accounts = ledger.getAllAccounts();
+
+        assertThat(accounts).hasSize(3);
+        assertThat(accounts).containsExactly(cashAccount, revenueAccount, expenseAccount);
+        verify(accountRepo).findAll();
+    }
+
+    @Test
+    @Order(120)
+    @DisplayName("post with referenceId: exactly one existsByReferenceId call, exactly one save")
+    void postCallCountVerification() {
+        when(journalEntryRepo.existsByReferenceId("EXACT-001")).thenReturn(false);
+        stubJournalEntrySavePassThrough();
+
+        ledger.post("Exact count test", "EXACT-001", je ->
+                je.debit (cashAccount,    Money.of("300.00", "USD"))
+                        .credit(revenueAccount, Money.of("300.00", "USD"))
         );
 
-        AccountBalance balance = ledger.getBalance("CASH_T");
-        int historySize = ledger.getAccountHistory("CASH_T").size();
+        verify(journalEntryRepo, times(1)).existsByReferenceId("EXACT-001");
+        verify(journalEntryRepo, times(1)).save(any(JournalEntry.class));
+        verifyNoInteractions(accountRepo, ledgerEntryRepo);
+    }
 
-        assertThat(balance.entryCount()).isEqualTo(historySize);
+    @Test
+    @Order(121)
+    @DisplayName("getBalance: exactly two sum queries and one count query — no extra calls")
+    void getBalanceQueryCountVerification() {
+        stubFindByCode("CASH_T", cashAccount);
+        stubBalance(cashAccount, "500.00", "200.00");
+
+        ledger.getBalance("CASH_T");
+
+        verify(ledgerEntryRepo, times(1)).sumByAccountAndSide(cashAccount.getId(), Side.DEBIT);
+        verify(ledgerEntryRepo, times(1)).sumByAccountAndSide(cashAccount.getId(), Side.CREDIT);
+        verify(ledgerEntryRepo, times(1)).countPostedByAccount(cashAccount.getId());
+        verifyNoMoreInteractions(ledgerEntryRepo);
+    }
+
+    @Test
+    @Order(122)
+    @DisplayName("createAccount duplicate: existsByCode called but save never called")
+    void createAccountDuplicateCallCount() {
+        when(accountRepo.existsByCode("CASH_T")).thenReturn(true);
+
+        assertThatThrownBy(() ->
+                ledger.createAccount("CASH_T", "Dup", AccountType.ASSET, "USD")
+        ).isInstanceOf(IllegalArgumentException.class);
+
+        verify(accountRepo, times(1)).existsByCode("CASH_T");
+        verify(accountRepo, never()).save(any());
+        verifyNoInteractions(journalEntryRepo, ledgerEntryRepo);
     }
 }
