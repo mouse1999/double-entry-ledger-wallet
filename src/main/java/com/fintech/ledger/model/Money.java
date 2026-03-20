@@ -84,6 +84,17 @@ public final class Money implements Comparable<Money> {
         return of(new BigDecimal(amount), currencyCode);
     }
 
+
+
+    public static Money ofCents(long cents, String currencyCode) {
+        Currency c    = Currency.getInstance(currencyCode);
+        int scale     = c.getDefaultFractionDigits();
+        BigDecimal bd = BigDecimal.valueOf(cents).movePointLeft(scale);
+        return new Money(bd, c);
+    }
+
+
+
     /**
      * Minor-unit (cents) factory — for payment processors that send integers.
      * Stripe, Adyen, and most card networks transmit amounts in minor units.
