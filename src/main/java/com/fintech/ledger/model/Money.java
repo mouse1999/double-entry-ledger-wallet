@@ -2,6 +2,8 @@ package com.fintech.ledger.model;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
@@ -33,6 +35,8 @@ import java.util.*;
  *   Money total = price.add(tax);                         // USD 21.69
  *   Money[] installments = total.allocate(3);             // [7.23, 7.23, 7.23]
  */
+@Slf4j
+@Getter
 public final class Money implements Comparable<Money> {
 
     // ── Constants ──────────────────────────────────────────────────────────────
@@ -56,7 +60,15 @@ public final class Money implements Comparable<Money> {
     private Money(BigDecimal amount, Currency currency) {
         Objects.requireNonNull(amount,   "amount must not be null");
         Objects.requireNonNull(currency, "currency must not be null");
-        int scale    = currency.getDefaultFractionDigits();
+
+//        assertValidCurrency();
+        int scale = currency.getDefaultFractionDigits();
+
+        if(scale < 0) {
+            throw new IllegalArgumentException("Invalid currency");
+
+        }
+
         // scale < 0 means "no defined scale" (rare exotic currencies) — skip setScale
         this.amount  = scale >= 0 ? amount.setScale(scale, ROUNDING) : amount;
         this.currency = currency;
@@ -87,8 +99,8 @@ public final class Money implements Comparable<Money> {
 
 
     public static Money ofCents(long cents, String currencyCode) {
-        Currency c    = Currency.getInstance(currencyCode);
-        int scale     = c.getDefaultFractionDigits();
+        Currency c = Currency.getInstance(currencyCode);
+        int scale = c.getDefaultFractionDigits();
         BigDecimal bd = BigDecimal.valueOf(cents).movePointLeft(scale);
         return new Money(bd, c);
     }
@@ -229,7 +241,7 @@ public final class Money implements Comparable<Money> {
         if (n <= 0)
             throw new IllegalArgumentException("allocate: n must be >= 1, got " + n);
 
-        int scale       = Math.max(currency.getDefaultFractionDigits(), 0);
+        int scale = Math.max(currency.getDefaultFractionDigits(), 0);
         BigDecimal low  = amount.divide(BigDecimal.valueOf(n), scale, RoundingMode.DOWN);
         BigDecimal high = low.add(BigDecimal.ONE.movePointLeft(scale));
 
@@ -403,8 +415,6 @@ public final class Money implements Comparable<Money> {
     @JsonProperty("amount")
     public BigDecimal getAmount()   { return amount; }
 
-    /** ISO 4217 Currency object. */
-    public Currency getCurrency()   { return currency; }
 
     /** ISO 4217 currency code, e.g. "USD". */
     @JsonProperty("currency")
