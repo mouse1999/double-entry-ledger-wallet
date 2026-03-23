@@ -38,8 +38,8 @@ public final class Transaction {
     private final UUID    relatedTxId;    // linked transaction (e.g. refund → original)
     private final Instant createdAt;
 
-    // Package-private constructor — only Wallet creates transactions
-    Transaction(UUID walletId, Side side, Money amount, TransactionType type,
+
+    public Transaction(UUID walletId, Side side, Money amount, TransactionType type,
                 String description, String referenceId, UUID relatedTxId) {
         if (!amount.isPositive())
             throw new IllegalArgumentException(
@@ -54,6 +54,20 @@ public final class Transaction {
         this.referenceId = referenceId;  // nullable — null means no idempotency guard
         this.relatedTxId = relatedTxId;  // nullable
         this.createdAt = Instant.now();
+    }
+
+    /** Reconstruction constructor — used when loading a transaction from the database. */
+   public Transaction(UUID id, UUID walletId, Side side, Money amount, TransactionType type,
+                String description, String referenceId, UUID relatedTxId, Instant createdAt) {
+        this.id = Objects.requireNonNull(id, "id");
+        this.walletId = Objects.requireNonNull(walletId, "walletId");
+        this.side = Objects.requireNonNull(side, "side");
+        this.amount = Objects.requireNonNull(amount, "amount");
+        this.type = Objects.requireNonNull(type, "type");
+        this.description = Objects.requireNonNull(description, "description");
+        this.referenceId = referenceId;
+        this.relatedTxId = relatedTxId;
+        this.createdAt   = Objects.requireNonNull(createdAt, "createdAt");
     }
 
 

@@ -1,6 +1,6 @@
 package com.fintech.ledger.repository;
 
-import com.fintech.ledger.model.Account;
+import com.fintech.ledger.model.ledger.Account;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;

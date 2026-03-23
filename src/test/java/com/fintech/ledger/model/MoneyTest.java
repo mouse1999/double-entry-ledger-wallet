@@ -1,6 +1,7 @@
 package com.fintech.ledger.model;
 
 
+import com.fintech.ledger.exception.CurrencyMismatchException;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -444,7 +445,7 @@ class MoneyTest {
         @DisplayName("add — different currencies throws CurrencyMismatchException")
         void addMismatchThrows() {
             assertThatThrownBy(() -> usd("10.00").add(eur("10.00")))
-                    .isInstanceOf(Money.CurrencyMismatchException.class)
+                    .isInstanceOf(CurrencyMismatchException.class)
                     .hasMessageContaining("USD")
                     .hasMessageContaining("EUR");
         }
@@ -453,21 +454,21 @@ class MoneyTest {
         @DisplayName("subtract — different currencies throws")
         void subtractMismatchThrows() {
             assertThatThrownBy(() -> usd("10.00").subtract(eur("5.00")))
-                    .isInstanceOf(Money.CurrencyMismatchException.class);
+                    .isInstanceOf(CurrencyMismatchException.class);
         }
 
         @Test @Order(82)
         @DisplayName("compareTo — different currencies throws")
         void compareToMismatchThrows() {
             assertThatThrownBy(() -> usd("10.00").compareTo(eur("10.00")))
-                    .isInstanceOf(Money.CurrencyMismatchException.class);
+                    .isInstanceOf(CurrencyMismatchException.class);
         }
 
         @Test @Order(83)
         @DisplayName("isGreaterThan — different currencies throws")
         void isGreaterThanMismatchThrows() {
             assertThatThrownBy(() -> usd("10.00").isGreaterThan(eur("5.00")))
-                    .isInstanceOf(Money.CurrencyMismatchException.class);
+                    .isInstanceOf(CurrencyMismatchException.class);
         }
     }
 

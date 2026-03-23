@@ -1,6 +1,9 @@
-package com.fintech.ledger.model;
+package com.fintech.ledger.model.ledger;
 
+import com.fintech.ledger.enums.AccountType;
 import jakarta.persistence.*;
+import lombok.Getter;
+
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -19,6 +22,7 @@ import java.util.UUID;
         @Index(name = "idx_account_code", columnList = "code", unique = true)
     }
 )
+@Getter
 public class Account {
 
     @Id
@@ -49,18 +53,21 @@ public class Account {
     protected Account() {}
 
     public Account(String code, String name, AccountType type, String currency) {
-        this.id        = UUID.randomUUID();
-        this.code      = code.toUpperCase().trim();
-        this.name      = name;
-        this.type      = type;
-        this.currency  = currency.toUpperCase().trim();
+        this.id = UUID.randomUUID();
+        this.code = code.toUpperCase().trim();
+        this.name = name;
+        this.type = type;
+        this.currency = currency.toUpperCase().trim();
         this.createdAt = Instant.now();
     }
 
-    // ── State ──────────────────────────────────────────────────────────────────
 
-    public boolean isOpen()   { return closedAt == null; }
-    public boolean isClosed() { return closedAt != null; }
+    public boolean isOpen() {
+        return closedAt == null;
+    }
+    public boolean isClosed() {
+        return closedAt != null;
+    }
 
     public void close() {
         if (isClosed())
@@ -68,17 +75,6 @@ public class Account {
         this.closedAt = Instant.now();
     }
 
-    // ── Getters ────────────────────────────────────────────────────────────────
-
-    public UUID        getId()        { return id; }
-    public String      getCode()      { return code; }
-    public String      getName()      { return name; }
-    public AccountType getType()      { return type; }
-    public String      getCurrency()  { return currency; }
-    public Instant     getCreatedAt() { return createdAt; }
-    public Instant     getClosedAt()  { return closedAt; }
-
-    // ── Identity ───────────────────────────────────────────────────────────────
 
     @Override
     public boolean equals(Object o) {

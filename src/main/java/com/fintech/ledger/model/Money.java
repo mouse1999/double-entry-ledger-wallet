@@ -2,6 +2,7 @@ package com.fintech.ledger.model;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fintech.ledger.exception.CurrencyMismatchException;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
@@ -69,7 +70,7 @@ public final class Money implements Comparable<Money> {
 
         }
 
-        // scale < 0 means "no defined scale" (rare exotic currencies) — skip setScale
+        // scale < 0 means "no defined scale" — skip setScale
         this.amount  = scale >= 0 ? amount.setScale(scale, ROUNDING) : amount;
         this.currency = currency;
     }
@@ -328,7 +329,7 @@ public final class Money implements Comparable<Money> {
      * Always persist the rate used at conversion time for audit purposes.
      *
      * @param targetCurrencyCode ISO 4217 code of the target currency
-     * @param rate               positive exchange rate
+     * @param rate positive exchange rate
      */
     public Money convertTo(String targetCurrencyCode, BigDecimal rate) {
         if (rate.compareTo(BigDecimal.ZERO) <= 0)
@@ -462,14 +463,6 @@ public final class Money implements Comparable<Money> {
             throw new CurrencyMismatchException(currency, other.currency);
     }
 
-    // ── Nested exception ───────────────────────────────────────────────────────
 
-    /** Thrown when arithmetic is attempted across different currencies. */
-    public static final class CurrencyMismatchException extends IllegalArgumentException {
-        public CurrencyMismatchException(Currency a, Currency b) {
-            super("Cannot mix currencies: " + a.getCurrencyCode()
-                    + " and " + b.getCurrencyCode()
-                    + ". Convert to a common currency first.");
-        }
-    }
+
 }

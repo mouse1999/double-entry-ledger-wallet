@@ -1,4 +1,4 @@
-package com.fintech.ledger.model;
+package com.fintech.ledger.enums;
 
 public enum Side {
     DEBIT, CREDIT;

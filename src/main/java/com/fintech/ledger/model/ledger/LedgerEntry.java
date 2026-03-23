@@ -1,6 +1,10 @@
-package com.fintech.ledger.model;
+package com.fintech.ledger.model.ledger;
 
+import com.fintech.ledger.enums.Side;
+import com.fintech.ledger.model.Money;
 import jakarta.persistence.*;
+import lombok.Getter;
+
 import java.math.BigDecimal;
 import java.util.Objects;
 import java.util.UUID;
@@ -13,6 +17,7 @@ import java.util.UUID;
  *
  * The amount field is always positive — the side (DEBIT/CREDIT) encodes direction.
  */
+@Getter
 @Entity
 @Table(
     name = "ledger_entries",
@@ -66,28 +71,19 @@ public class LedgerEntry {
                 "Currency mismatch: account=" + account.getCurrency()
                 + " but entry=" + money.getCurrencyCode());
 
-        this.id           = UUID.randomUUID();
+        this.id = UUID.randomUUID();
         this.journalEntry = journalEntry;
-        this.account      = account;
-        this.side         = side;
-        this.amount       = money.getAmount();
-        this.currency     = money.getCurrencyCode();
+        this.account = account;
+        this.side = side;
+        this.amount = money.getAmount();
+        this.currency = money.getCurrencyCode();
     }
 
-    // ── Accessors ──────────────────────────────────────────────────────────────
-
-    public UUID         getId()           { return id; }
-    public JournalEntry getJournalEntry() { return journalEntry; }
-    public Account      getAccount()      { return account; }
-    public Side         getSide()         { return side; }
-    public BigDecimal   getRawAmount()    { return amount; }
-    public String       getCurrency()     { return currency; }
 
     public Money getAmount() {
         return Money.of(amount, currency);
     }
 
-    // ── Identity ───────────────────────────────────────────────────────────────
 
     @Override
     public boolean equals(Object o) {

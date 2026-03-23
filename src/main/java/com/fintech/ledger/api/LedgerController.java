@@ -1,11 +1,15 @@
 package com.fintech.ledger.api;
 
+import com.fintech.ledger.enums.AccountType;
+import com.fintech.ledger.enums.Side;
 import com.fintech.ledger.model.*;
+import com.fintech.ledger.model.ledger.*;
 import com.fintech.ledger.service.LedgerService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
@@ -14,20 +18,14 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-// FIX #5: removed unused `import org.springframework.http.ResponseEntity`
 
+@RequiredArgsConstructor
 @RestController
 @RequestMapping("/api/v1")
 @Tag(name = "Double-Entry Ledger", description = "Accounts, journal entries, balances, and trial balance")
 public class LedgerController {
 
     private final LedgerService ledgerService;
-
-    public LedgerController(LedgerService ledgerService) {
-        this.ledgerService = ledgerService;
-    }
-
-    // ── Accounts ───────────────────────────────────────────────────────────────
 
     @PostMapping("/accounts")
     @ResponseStatus(HttpStatus.CREATED)
@@ -127,23 +125,21 @@ public class LedgerController {
     // ── Request DTOs ───────────────────────────────────────────────────────────
 
     public record CreateAccountRequest(
-        @NotBlank                       String      code,
-        @NotBlank                       String      name,
-        @NotNull                        AccountType type,
-        @NotBlank @Size(min=3, max=3)   String      currency
+        @NotBlank String code,
+        @NotBlank String name,
+        @NotNull AccountType type,
+        @NotBlank @Size(min=3, max=3) String currency
     ) {}
 
     public record PostEntryRequest(
-        @NotBlank                       String          description,
-                                        String          referenceId,   // nullable = no idempotency
-        // FIX #14: @NotEmpty is redundant — @Size(min=2) is the real constraint
-        @NotNull @Size(min=2, message="A journal entry requires at least 2 lines")
-                                        List<LineRequest> lines
+        @NotBlank String description,
+        String referenceId,   // nullable = no idempotency
+        @NotNull @Size(min=2, message="A journal entry requires at least 2 lines") List<LineRequest> lines
     ) {}
 
     public record LineRequest(
-        @NotBlank                               String      accountCode,
-        @NotNull                                Side        side,
+        @NotBlank String accountCode,
+        @NotNull Side side,
         @NotNull @DecimalMin("0.01")            BigDecimal  amount,
         @NotBlank @Size(min=3, max=3)           String      currency
     ) {}
@@ -202,7 +198,7 @@ public class LedgerController {
         static LedgerEntryResponse from(LedgerEntry le) {
             return new LedgerEntryResponse(
                 le.getId(), le.getAccount().getCode(),
-                le.getSide().name(), le.getRawAmount(), le.getCurrency());
+                le.getSide().name(), le.getAmount().getAmount(), le.getCurrency());
         }
     }
 

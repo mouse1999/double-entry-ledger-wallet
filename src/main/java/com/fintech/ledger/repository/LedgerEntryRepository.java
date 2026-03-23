@@ -1,7 +1,7 @@
 package com.fintech.ledger.repository;
 
-import com.fintech.ledger.model.LedgerEntry;
-import com.fintech.ledger.model.Side;
+import com.fintech.ledger.model.ledger.LedgerEntry;
+import com.fintech.ledger.enums.Side;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -25,12 +25,12 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, UUID> 
         FROM LedgerEntry le
         JOIN le.journalEntry je
         WHERE le.account.id = :accountId
-          AND le.side       = :side
-          AND je.status     = 'POSTED'
+          AND le.side = :side
+          AND je.status = 'POSTED'
         """)
     BigDecimal sumByAccountAndSide(
         @Param("accountId") UUID accountId,
-        @Param("side")      Side side
+        @Param("side") Side side
     );
 
     /**
@@ -42,14 +42,14 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, UUID> 
         FROM LedgerEntry le
         JOIN le.journalEntry je
         WHERE le.account.id = :accountId
-          AND le.side       = :side
-          AND je.status     = 'POSTED'
-          AND je.postedAt  <= :asOf
+          AND le.side = :side
+          AND je.status = 'POSTED'
+          AND je.postedAt <= :asOf
         """)
     BigDecimal sumByAccountAndSideAsOf(
-        @Param("accountId") UUID    accountId,
-        @Param("side")      Side    side,
-        @Param("asOf")      Instant asOf
+        @Param("accountId") UUID accountId,
+        @Param("side") Side side,
+        @Param("asOf") Instant asOf
     );
 
     /**

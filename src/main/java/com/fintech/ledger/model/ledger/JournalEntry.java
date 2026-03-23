@@ -1,7 +1,11 @@
-package com.fintech.ledger.model;
+package com.fintech.ledger.model.ledger;
 
+import com.fintech.ledger.enums.Side;
 import com.fintech.ledger.exception.ImbalancedEntryException;
+import com.fintech.ledger.model.Money;
 import jakarta.persistence.*;
+import lombok.Getter;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.*;
@@ -17,6 +21,7 @@ import java.util.*;
  *
  * Status flow:  DRAFT → POSTED → REVERSED
  */
+@Getter
 @Entity
 @Table(
     name = "journal_entries",
@@ -60,9 +65,9 @@ public class JournalEntry {
     // FIX #3: LAZY fetch — eager on @OneToMany causes N+1 on collection loads.
     // Queries that need lines must JOIN FETCH explicitly.
     @OneToMany(
-        mappedBy     = "journalEntry",
-        cascade      = CascadeType.ALL,
-        fetch        = FetchType.LAZY,
+        mappedBy = "journalEntry",
+        cascade = CascadeType.ALL,
+        fetch = FetchType.LAZY,
         orphanRemoval = true
     )
     @OrderBy("id ASC")
@@ -72,18 +77,19 @@ public class JournalEntry {
     protected JournalEntry() {}
 
     public JournalEntry(String description) {
+
         this(description, null);
     }
 
     public JournalEntry(String description, String referenceId) {
-        this.id          = UUID.randomUUID();
+        this.id = UUID.randomUUID();
         this.description = Objects.requireNonNull(description, "description must not be null");
         this.referenceId = referenceId;
-        this.status      = Status.DRAFT;
-        this.createdAt   = Instant.now();
+        this.status = Status.DRAFT;
+        this.createdAt = Instant.now();
     }
 
-    // ── Builder-style line adders ──────────────────────────────────────────────
+    // ── Builder-style line adders ─
 
     public JournalEntry debit(Account account, Money amount) {
         assertDraft();
@@ -97,7 +103,7 @@ public class JournalEntry {
         return this;
     }
 
-    // ── Posting ────────────────────────────────────────────────────────────────
+    // ── Posting ...
 
     /**
      * Validates and finalises this journal entry.
@@ -181,13 +187,7 @@ public class JournalEntry {
 
     // ── Getters ────────────────────────────────────────────────────────────────
 
-    public UUID               getId()              { return id; }
-    public String             getDescription()     { return description; }
-    public String             getReferenceId()     { return referenceId; }
-    public Status             getStatus()          { return status; }
-    public Instant            getCreatedAt()       { return createdAt; }
-    public Instant            getPostedAt()        { return postedAt; }
-    public UUID               getReversesEntryId() { return reversesEntryId; }
+
 
     /** Returns an unmodifiable view of the lines list. */
     public List<LedgerEntry> getLines() {

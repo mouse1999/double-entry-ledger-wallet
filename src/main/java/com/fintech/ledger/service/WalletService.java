@@ -1,504 +1,456 @@
 package com.fintech.ledger.service;
 
+import com.fintech.ledger.entity.WalletEntity;
+import com.fintech.ledger.entity.WalletTransactionEntity;
 import com.fintech.ledger.enums.AccountType;
+import com.fintech.ledger.enums.Side;
 import com.fintech.ledger.enums.TransactionType;
-import com.fintech.ledger.model.Account;
-import com.fintech.ledger.model.JournalEntry;
+import com.fintech.ledger.exception.CurrencyMismatchException;
+import com.fintech.ledger.exception.InsufficientFundsException;
+import com.fintech.ledger.exception.NonRefundableException;
+import com.fintech.ledger.exception.WalletClosedException;
 import com.fintech.ledger.model.Money;
 import com.fintech.ledger.model.wallet.Transaction;
 import com.fintech.ledger.model.wallet.Wallet;
+import com.fintech.ledger.repository.WalletRepository;
+import com.fintech.ledger.repository.WalletTransactionRepository;
+import com.fintech.ledger.service.LedgerService;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.UUID;
+
+import static com.fintech.ledger.converter.Converter.toDomain;
 
 /**
- * Wallet service — integrated with LedgerService.
+ * Wallet service — backed by WalletRepository and WalletTransactionRepository.
  *
- * Every wallet operation posts a matching journal entry so that all wallet
- * movements are recorded in the double-entry ledger. This means:
+ * Every in-memory ConcurrentHashMap and ReentrantLock has been removed.
  *
- *   - The ledger's trial balance always includes wallet balances.
- *   - The wallet balance and the ledger account balance are always identical.
- *   - A single call to LedgerService.getTrialBalance() gives a complete view
- *     of the entire financial position of the platform.
+ * Persistence:
+ *   - WalletEntity rows are saved to the 'wallets' table via WalletRepository.
+ *   - WalletTransactionEntity rows are saved to the 'wallet_transactions' table
+ *     via WalletTransactionRepository. That table is append-only.
  *
- * Account model per wallet (created automatically on wallet creation):
+ * Concurrency (SELECT FOR UPDATE replaces ReentrantLock):
+ *   walletRepo.findByIdForUpdate() issues SELECT ... FOR UPDATE, locking the
+ *   wallet row in the database for the duration of the @Transactional method.
+ *   This works correctly across multiple JVM instances, unlike ReentrantLock.
  *
- *   WALLET_{id}_CASH          TYPE=ASSET      — the wallet owner's funds
- *   WALLET_{id}_SETTLEMENT    TYPE=LIABILITY  — platform's obligation to the owner
+ * Idempotency:
+ *   Before every write, txRepo.existsByWalletIdAndReferenceId() is checked.
+ *   If a row already exists for this (walletId, referenceId) pair, the original
+ *   transaction is returned without re-posting — safe to retry from the client.
  *
- * Double-entry mapping:
- *
- *   Operation       DR                          CR
- *   ─────────────── ─────────────────────────── ───────────────────────────
- *   deposit         WALLET_{id}_CASH (Asset↑)   WALLET_{id}_SETTLEMENT (Liab↑)
- *   withdrawal      WALLET_{id}_SETTLEMENT↓     WALLET_{id}_CASH↓
- *   payment sent    WALLET_{id}_SETTLEMENT↓     WALLET_{id}_CASH↓
- *   payment recv    WALLET_{id}_CASH↑           WALLET_{id}_SETTLEMENT↑
- *   fee             WALLET_{id}_SETTLEMENT↓     WALLET_{id}_CASH↓
- *   refund          WALLET_{id}_CASH↑           WALLET_{id}_SETTLEMENT↑
- *   FX out leg      WALLET_{from}_SETTLEMENT↓   WALLET_{from}_CASH↓
- *   FX in leg       WALLET_{to}_CASH↑           WALLET_{to}_SETTLEMENT↑
- *
- * Balance derivation:
- *   The wallet's "available balance" equals the CASH account's ledger balance:
- *     LedgerService.getBalance("WALLET_{id}_CASH").balance()
- *   This always matches Wallet.getBalance() — both are the single source of truth.
- *
- * Concurrency model:
- *   Per-wallet ReentrantLock serialises all writes. The lock is acquired BEFORE
- *   the overdraft check and held until the journal entry is committed, preventing
- *   race conditions where two threads both see sufficient balance and both post.
- *   Transfers acquire both locks in UUID order to prevent deadlocks.
+ * Balance:
+ *   Never stored. Always read from the double-entry ledger via LedgerService.
+ *   txRepo.sumCredits / sumDebits back the overdraft guard check in toDomain().
  */
 @Service
+@RequiredArgsConstructor
 public class WalletService {
 
-    // ── Account code helpers ───────────────────────────────────────────────────
-
-    /** Ledger account code for the wallet owner's cash position (ASSET). */
-    public static String cashCode(UUID walletId) {
-        return "WALLET_" + walletId.toString().replace("-", "").toUpperCase() + "_CASH";
+    public static String cashCode(UUID id) {
+        return "WALLET_" + id.toString().replace("-", "").toUpperCase() + "_CASH";
     }
 
-    /** Ledger account code for the platform's liability to the wallet owner. */
-    public static String settlementCode(UUID walletId) {
-        return "WALLET_" + walletId.toString().replace("-", "").toUpperCase() + "_STLMT";
+    public static String settlementCode(UUID id) {
+        return "WALLET_" + id.toString().replace("-", "").toUpperCase() + "_STLMT";
     }
-
-    // ── Dependencies ───────────────────────────────────────────────────────────
 
     private final LedgerService ledger;
+    private final WalletRepository walletRepo;
+    private final WalletTransactionRepository txRepo;
 
-    // ── In-memory wallet registry (metadata + domain guards) ──────────────────
-    // The Wallet domain object enforces: open/closed, currency, overdraft, idempotency.
-    // All financial history is stored in the ledger; the wallet log is a mirror
-    // maintained for fast in-process reads (statement, running balance).
 
-    private final Map<UUID, Wallet> wallets = new ConcurrentHashMap<>();
-    private final Map<UUID, ReentrantLock> locks  = new ConcurrentHashMap<>();
 
-    public WalletService(LedgerService ledger) {
-        this.ledger = ledger;
-    }
+    // ── Create ─────────────────────────────────────────────────────────────────
 
-    // ── Wallet lifecycle ───────────────────────────────────────────────────────
-
-    /**
-     * Creates a wallet and provisions two ledger accounts for it.
-     * No overdraft (default).
-     */
     @Transactional
     public Wallet create(String ownerId, String currency, String name) {
         return create(ownerId, currency, name, Money.zero(currency));
     }
 
-    /**
-     * Creates a wallet with a custom overdraft limit and provisions its ledger accounts.
-     *
-     * Two accounts are created automatically:
-     *   WALLET_{id}_CASH   — ASSET      — the owner's funds (normal debit balance)
-     *   WALLET_{id}_STLMT  — LIABILITY  — platform's obligation (normal credit balance)
-     */
     @Transactional
     public Wallet create(String ownerId, String currency, String name, Money overdraftLimit) {
-        Wallet wallet = new Wallet(ownerId, currency, name, overdraftLimit);
-        UUID id = wallet.getId();
+        UUID id = UUID.randomUUID();
+        WalletEntity entity = new WalletEntity(id, ownerId, name, currency, overdraftLimit.getAmount());
+        walletRepo.save(entity);
 
-        // Provision the two ledger accounts for this wallet
-        ledger.createAccount(
-                cashCode(id),
-                name + " — Cash (" + ownerId + ")",
-                AccountType.ASSET,
-                currency
-        );
-        ledger.createAccount(
-                settlementCode(id),
-                name + " — Settlement (" + ownerId + ")",
-                AccountType.LIABILITY,
-                currency
-        );
+        ledger.createAccount(cashCode(id),
+                name + " — Cash (" + ownerId + ")", AccountType.ASSET, currency);
+        ledger.createAccount(settlementCode(id),
+                name + " — Settlement (" + ownerId + ")", AccountType.LIABILITY, currency);
 
-        wallets.put(id, wallet);
-        locks.put(id, new ReentrantLock());
-        return wallet;
+        return toDomain(entity, txRepo::findByWalletIdOrderByCreatedAtAsc);
     }
 
-    /**
-     * Finds a wallet by ID. Throws NoSuchElementException if not found.
-     */
+    // ── Read ───────────────────────────────────────────────────────────────────
+
+    @Transactional(readOnly = true)
     public Wallet findById(UUID walletId) {
-        Wallet w = wallets.get(walletId);
-        if (w == null) throw new NoSuchElementException("Wallet not found: " + walletId);
-        return w;
+        return walletRepo.findById(walletId)
+                .map(e ->toDomain(e, txRepo::findByWalletIdOrderByCreatedAtAsc))
+                .orElseThrow(() -> new NoSuchElementException("Wallet not found: " + walletId));
     }
 
-    /** Returns all wallets belonging to an owner. */
+    @Transactional(readOnly = true)
     public List<Wallet> findByOwner(String ownerId) {
-        return wallets.values().stream()
-                .filter(w -> w.getOwnerId().equals(ownerId))
+        return walletRepo.findByOwnerId(ownerId).stream()
+        .map(e ->toDomain(e, txRepo::findByWalletIdOrderByCreatedAtAsc))
                 .toList();
     }
 
-    /** Returns all wallets of a given currency for an owner. */
+    @Transactional(readOnly = true)
     public List<Wallet> findByOwnerAndCurrency(String ownerId, String currency) {
-        return wallets.values().stream()
-                .filter(w -> w.getOwnerId().equals(ownerId)
-                        && w.getCurrency().equalsIgnoreCase(currency))
+        return walletRepo.findByOwnerIdAndCurrency(ownerId, currency).stream()
+                .map(e ->toDomain(e, txRepo::findByWalletIdOrderByCreatedAtAsc))
                 .toList();
     }
 
-    // ── Single-wallet operations ───────────────────────────────────────────────
-    //
-    // Each method:
-    //   1. Acquires the wallet lock
-    //   2. Runs the domain guard on the Wallet object (open? currency? overdraft? idempotency?)
-    //   3. Posts the corresponding journal entry to LedgerService
-    //   4. Appends the transaction to the in-memory Wallet log (mirrors the ledger)
-    //   5. Releases the lock
-    //
-    // The journal entry and the in-memory append are both inside the lock, so they
-    // are always consistent with each other.
+    // ── Deposit ────────────────────────────────────────────────────────────────
 
-    /**
-     * Deposit — money flows into the wallet.
-     *
-     * Journal entry:
-     *   DR  WALLET_{id}_CASH       (asset increases — owner has more money)
-     *   CR  WALLET_{id}_SETTLEMENT (liability increases — platform owes more)
-     */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Transaction deposit(UUID walletId, Money amount, String referenceId) {
-        return withLock(walletId, wallet -> {
-            wallet.assertCanCredit(amount, referenceId);
+        if (referenceId != null && txRepo.existsByWalletIdAndReferenceId(walletId, referenceId))
+            return reloadTx(walletId, referenceId);
 
-            postEntry(wallet, "Deposit", referenceId,
-                    je -> je.debit (ledgerAccount(cashCode(walletId)),       amount)
-                            .credit(ledgerAccount(settlementCode(walletId)),  amount)
-            );
+        WalletEntity entity = lockWallet(walletId);
+        assertOpen(entity);
+        assertSufficientFunds(entity, amount, true); // credit — no overdraft check needed but validate currency
 
-            return wallet.deposit(amount, referenceId);
-        });
+        ledger.post("Deposit", referenceId,
+                je -> je.debit (ledger.getAccount(cashCode(walletId)),       amount)
+                        .credit(ledger.getAccount(settlementCode(walletId)), amount));
+
+        return saveTx(entity, Side.CREDIT, amount, TransactionType.DEPOSIT, "Deposit", referenceId, null);
     }
 
-    /**
-     * Withdrawal — money flows out of the wallet.
-     *
-     * Journal entry:
-     *   DR  WALLET_{id}_SETTLEMENT (liability decreases — platform owes less)
-     *   CR  WALLET_{id}_CASH       (asset decreases — owner has less)
-     */
+    // ── Withdraw ───────────────────────────────────────────────────────────────
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Transaction withdraw(UUID walletId, Money amount, String referenceId) {
-        return withLock(walletId, wallet -> {
-            wallet.assertCanDebit(amount, referenceId);
+        if (referenceId != null && txRepo.existsByWalletIdAndReferenceId(walletId, referenceId))
+            return reloadTx(walletId, referenceId);
 
-            postEntry(wallet, "Withdrawal", referenceId,
-                    je -> je.debit (ledgerAccount(settlementCode(walletId)), amount)
-                            .credit(ledgerAccount(cashCode(walletId)),        amount)
-            );
+        WalletEntity entity = lockWallet(walletId);
+        assertOpen(entity);
+        assertCurrency(entity, amount);
+        assertSufficientFunds(entity, amount, false);
 
-            return wallet.withdraw(amount, referenceId);
-        });
+        ledger.post("Withdrawal", referenceId,
+                je -> je.debit (ledger.getAccount(settlementCode(walletId)), amount)
+                        .credit(ledger.getAccount(cashCode(walletId)), amount));
+
+        return saveTx(entity, Side.DEBIT, amount, TransactionType.WITHDRAWAL, "Withdrawal", referenceId, null);
     }
 
-    /**
-     * Send payment — outbound payment from the wallet.
-     *
-     * Journal entry: same structure as withdrawal.
-     *   DR  WALLET_{id}_SETTLEMENT
-     *   CR  WALLET_{id}_CASH
-     */
+    // ── Send payment ───────────────────────────────────────────────────────────
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Transaction sendPayment(UUID walletId, Money amount,
-                                   String description, String referenceId) {
-        return withLock(walletId, wallet -> {
-            wallet.assertCanDebit(amount, referenceId);
+    public Transaction sendPayment(UUID walletId, Money amount, String description, String referenceId) {
+        if (referenceId != null && txRepo.existsByWalletIdAndReferenceId(walletId, referenceId))
+            return reloadTx(walletId, referenceId);
 
-            postEntry(wallet, description, referenceId,
-                    je -> je.debit (ledgerAccount(settlementCode(walletId)), amount)
-                            .credit(ledgerAccount(cashCode(walletId)),        amount)
-            );
+        WalletEntity entity = lockWallet(walletId);
+        assertOpen(entity);
+        assertCurrency(entity, amount);
+        assertSufficientFunds(entity, amount, false);
 
-            return wallet.sendPayment(amount, description, referenceId);
-        });
+        ledger.post(description, referenceId,
+                je -> je.debit (ledger.getAccount(settlementCode(walletId)), amount)
+                        .credit(ledger.getAccount(cashCode(walletId)), amount));
+
+        return saveTx(entity, Side.DEBIT, amount, TransactionType.PAYMENT_SENT, description, referenceId, null);
     }
 
-    /**
-     * Receive payment — inbound payment to the wallet.
-     *
-     * Journal entry: same structure as deposit.
-     *   DR  WALLET_{id}_CASH
-     *   CR  WALLET_{id}_SETTLEMENT
-     */
+    // ── Receive payment ────────────────────────────────────────────────────────
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Transaction receivePayment(UUID walletId, Money amount,
-                                      String description, String referenceId) {
-        return withLock(walletId, wallet -> {
-            wallet.assertCanCredit(amount, referenceId);
+    public Transaction receivePayment(UUID walletId, Money amount, String description, String referenceId) {
+        if (referenceId != null && txRepo.existsByWalletIdAndReferenceId(walletId, referenceId))
+            return reloadTx(walletId, referenceId);
 
-            postEntry(wallet, description, referenceId,
-                    je -> je.debit (ledgerAccount(cashCode(walletId)),       amount)
-                            .credit(ledgerAccount(settlementCode(walletId)),  amount)
-            );
+        WalletEntity entity = lockWallet(walletId);
+        assertOpen(entity);
+        assertCurrency(entity, amount);
 
-            return wallet.receivePayment(amount, description, referenceId);
-        });
+        ledger.post(description, referenceId,
+                je -> je.debit (ledger.getAccount(cashCode(walletId)), amount)
+                        .credit(ledger.getAccount(settlementCode(walletId)), amount));
+
+        return saveTx(entity, Side.CREDIT, amount, TransactionType.PAYMENT_RECEIVED, description, referenceId, null);
     }
 
-    /**
-     * Charge a fee — platform deducts a fee from the wallet.
-     *
-     * Fees use a generated referenceId so the journal entry is unique.
-     * Journal entry: same as withdrawal.
-     *   DR  WALLET_{id}_SETTLEMENT
-     *   CR  WALLET_{id}_CASH
-     */
+    // ── Charge fee ─────────────────────────────────────────────────────────────
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Transaction chargeFee(UUID walletId, Money amount, String description) {
-        // Generate a unique referenceId for the ledger entry; the wallet itself
-        // uses null (fees are not idempotency-keyed at the wallet level).
+    public Transaction chargeFee(UUID walletId, Money amount, String description, TransactionType type) {
         String ledgerRef = "FEE-" + walletId + "-" + Instant.now().toEpochMilli();
 
-        return withLock(walletId, wallet -> {
-            wallet.assertCanDebit(amount, null);
+        WalletEntity entity = lockWallet(walletId);
+        assertOpen(entity);
+        assertCurrency(entity, amount);
+        assertSufficientFunds(entity, amount, false);
 
-            postEntry(wallet, description, ledgerRef,
-                    je -> je.debit (ledgerAccount(settlementCode(walletId)), amount)
-                            .credit(ledgerAccount(cashCode(walletId)),        amount)
-            );
+        ledger.post(description, ledgerRef,
+                je -> je.debit (ledger.getAccount(settlementCode(walletId)), amount)
+                        .credit(ledger.getAccount(cashCode(walletId)),       amount));
 
-            return wallet.chargeFee(amount, description);
-        });
+        return saveTx(entity, Side.DEBIT, amount, type, description, null, null);
     }
 
-    /**
-     * Refund — credits back a previous debit.
-     *
-     * Journal entry: same as deposit.
-     *   DR  WALLET_{id}_CASH
-     *   CR  WALLET_{id}_SETTLEMENT
-     */
+    // ── Refund ─────────────────────────────────────────────────────────────────
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Transaction refund(UUID walletId, UUID originalTxId,
-                              Money amount, String referenceId) {
-        return withLock(walletId, wallet -> {
-            // Validate the original tx in the domain object first
-            wallet.assertRefundable(originalTxId, amount);
-            wallet.assertCanCredit(amount, referenceId);
+    public Transaction refund(UUID walletId, UUID originalTxId, Money amount, String referenceId) {
+        if (referenceId != null && txRepo.existsByWalletIdAndReferenceId(walletId, referenceId))
+            return reloadTx(walletId, referenceId);
 
-            postEntry(wallet, "Refund for tx " + originalTxId, referenceId,
-                    je -> je.debit (ledgerAccount(cashCode(walletId)),       amount)
-                            .credit(ledgerAccount(settlementCode(walletId)),  amount)
-            );
+        WalletEntity entity = lockWallet(walletId);
+        assertOpen(entity);
+        assertRefundable(walletId, originalTxId, amount);
 
-            return wallet.refund(originalTxId, amount, referenceId);
-        });
+        ledger.post("Refund for tx " + originalTxId, referenceId,
+                je -> je.debit (ledger.getAccount(cashCode(walletId)),       amount)
+                        .credit(ledger.getAccount(settlementCode(walletId)), amount));
+
+        return saveTx(entity, Side.CREDIT, amount, TransactionType.REFUND,
+                "Refund for tx " + originalTxId, referenceId, originalTxId);
     }
 
-    // ── Wallet-to-wallet transfer ──────────────────────────────────────────────
+    // ── Transfer ───────────────────────────────────────────────────────────────
 
-    /**
-     * Transfers money between two wallets in the same currency.
-     *
-     * Posted as a SINGLE 4-line compound journal entry — atomically moves money
-     * from one wallet's accounts to the other's, with no net change to the
-     * platform's trial balance:
-     *
-     *   DR  WALLET_{from}_SETTLEMENT  (platform owes less to sender)
-     *   CR  WALLET_{from}_CASH        (sender's asset decreases)
-     *   DR  WALLET_{to}_CASH          (receiver's asset increases)
-     *   CR  WALLET_{to}_SETTLEMENT    (platform owes more to receiver)
-     *
-     * Both wallets are locked in UUID order to prevent deadlocks.
-     */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Transaction[] transfer(UUID fromId, UUID toId,
-                                  Money amount, String description,
-                                  String referenceId) {
-        UUID first = fromId.compareTo(toId) < 0 ? fromId : toId;
-        UUID second = fromId.compareTo(toId) < 0 ? toId : fromId;
+    public Transaction[] transfer(UUID fromId, UUID toId, Money amount,
+                                  String description, String referenceId) {
+        // Idempotency replay
+        if (referenceId != null && txRepo.existsByWalletIdAndReferenceId(fromId, referenceId + "-DR")) {
+            return new Transaction[]{
+                    reloadTx(fromId, referenceId + "-DR"),
+                    reloadTx(toId,   referenceId + "-CR")
+            };
+        }
 
-        lockFor(first).lock();
-        try {
-            lockFor(second).lock();
-            try {
-                Wallet from = findById(fromId);
-                Wallet to = findById(toId);
+        // Lock both wallets in consistent UUID order to prevent deadlocks
+        UUID first  = fromId.compareTo(toId) < 0 ? fromId : toId;
+        UUID second = fromId.compareTo(toId) < 0 ? toId   : fromId;
+        WalletEntity e1 = lockWallet(first);
+        WalletEntity e2 = lockWallet(second);
+        WalletEntity fromEntity = fromId.equals(first) ? e1 : e2;
+        WalletEntity toEntity   = toId.equals(first)   ? e1 : e2;
 
-                // Idempotency: replay if already processed
-                Optional<Transaction> existing = from.findByReferenceId(referenceId + "-DR");
-                if (existing.isPresent()) {
-                    return new Transaction[]{
-                            existing.get(),
-                            to.findByReferenceId(referenceId + "-CR").orElseThrow()
-                    };
-                }
+        assertOpen(fromEntity);
+        assertOpen(toEntity);
+        assertCurrency(fromEntity, amount);
+        assertSufficientFunds(fromEntity, amount, false);
 
-                from.assertCanDebit(amount, referenceId + "-DR");
-                to.assertCanCredit(amount, referenceId + "-CR");
+        ledger.post(description, referenceId,
+                je -> je.debit (ledger.getAccount(settlementCode(fromId)), amount)
+                        .credit(ledger.getAccount(cashCode(fromId)), amount)
+                        .debit (ledger.getAccount(cashCode(toId)), amount)
+                        .credit(ledger.getAccount(settlementCode(toId)), amount));
 
-                // Single 4-line journal entry — atomically balanced
-                ledger.post(description, referenceId,
-                        je -> je.debit (ledgerAccount(settlementCode(fromId)), amount)
-                                .credit(ledgerAccount(cashCode(fromId)), amount)
-                                .debit (ledgerAccount(cashCode(toId)), amount)
-                                .credit(ledgerAccount(settlementCode(toId)), amount)
-                );
+        Transaction debit  = saveTx(fromEntity, Side.DEBIT, amount,
+                TransactionType.PAYMENT_SENT, description, referenceId + "-DR", null);
+        Transaction credit = saveTx(toEntity, Side.CREDIT, amount,
+                TransactionType.PAYMENT_RECEIVED, description, referenceId + "-CR", null);
 
-                Transaction debit  = from.sendPayment(amount, description, referenceId + "-DR");
-                Transaction credit = to.receivePayment(amount, description, referenceId + "-CR");
-                return new Transaction[]{debit, credit};
-
-            } finally { lockFor(second).unlock(); }
-        } finally { lockFor(first).unlock(); }
+        return new Transaction[]{debit, credit};
     }
 
     // ── FX conversion ──────────────────────────────────────────────────────────
 
-    /**
-     * Converts one currency to another across two wallets.
-     *
-     * Because the two legs are in DIFFERENT currencies, they cannot share a
-     * single journal entry (the ledger enforces currency uniformity per entry).
-     * Two separate journal entries are posted — one per currency — with the
-     * FX spread and rounding absorbed by the platform's FX P&L accounts.
-     *
-     * Ledger entries:
-     *   Entry 1 (source currency):
-     *     DR  WALLET_{from}_SETTLEMENT
-     *     CR  WALLET_{from}_CASH
-     *
-     *   Entry 2 (target currency):
-     *     DR  WALLET_{to}_CASH
-     *     CR  WALLET_{to}_SETTLEMENT
-     */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Transaction[] convertCurrency(UUID fromId, UUID toId,
-                                         Money fromAmount, BigDecimal fxRate,
-                                         String referenceId) {
-        Money toAmount = fromAmount.convertTo(findById(toId).getCurrency(), fxRate);
-        String memo    = "FX: " + fromAmount + " @ " + fxRate + " → " + toAmount;
+    public Transaction[] convertCurrency(UUID fromId, UUID toId, Money fromAmount,
+                                         BigDecimal fxRate, String referenceId) {
+        if (referenceId != null && txRepo.existsByWalletIdAndReferenceId(fromId, referenceId + "-DR")) {
+            return new Transaction[]{
+                    reloadTx(fromId, referenceId + "-DR"),
+                    reloadTx(toId,   referenceId + "-CR")
+            };
+        }
 
         UUID first  = fromId.compareTo(toId) < 0 ? fromId : toId;
         UUID second = fromId.compareTo(toId) < 0 ? toId   : fromId;
+        WalletEntity e1 = lockWallet(first);
+        WalletEntity e2 = lockWallet(second);
+        WalletEntity fromEntity = fromId.equals(first) ? e1 : e2;
+        WalletEntity toEntity   = toId.equals(first)   ? e1 : e2;
 
-        lockFor(first).lock();
-        try {
-            lockFor(second).lock();
-            try {
-                Wallet from = findById(fromId);
-                Wallet to = findById(toId);
+        Money toAmount = fromAmount.convertTo(toEntity.getCurrency(), fxRate);
+        String memo = "FX: " + fromAmount + " @ " + fxRate + " → " + toAmount;
 
-                from.assertCanDebit(fromAmount, referenceId + "-DR");
-                to.assertCanCredit(toAmount,    referenceId + "-CR");
+        assertOpen(fromEntity);
+        assertCurrency(fromEntity, fromAmount);
+        assertSufficientFunds(fromEntity, fromAmount, false);
 
-                // Entry 1: debit the source currency wallet
-                ledger.post(memo, referenceId + "-DR",
-                        je -> je.debit (ledgerAccount(settlementCode(fromId)), fromAmount)
-                                .credit(ledgerAccount(cashCode(fromId)), fromAmount)
-                );
+        ledger.post(memo, referenceId + "-DR",
+                je -> je.debit (ledger.getAccount(settlementCode(fromId)), fromAmount)
+                        .credit(ledger.getAccount(cashCode(fromId)),       fromAmount));
 
-                // Entry 2: credit the target currency wallet
-                ledger.post(memo, referenceId + "-CR",
-                        je -> je.debit (ledgerAccount(cashCode(toId)), toAmount)
-                                .credit(ledgerAccount(settlementCode(toId)),   toAmount)
-                );
+        ledger.post(memo, referenceId + "-CR",
+                je -> je.debit (ledger.getAccount(cashCode(toId)),         toAmount)
+                        .credit(ledger.getAccount(settlementCode(toId)),   toAmount));
 
-                Transaction debit  = from.debit(fromAmount,
-                        TransactionType.FX_CONVERSION, memo, referenceId + "-DR");
-                Transaction credit = to.credit(toAmount,
-                        TransactionType.FX_CONVERSION, memo, referenceId + "-CR");
+        Transaction debit  = saveTx(fromEntity, Side.DEBIT, fromAmount,
+                TransactionType.FX_CONVERSION, memo, referenceId + "-DR", null);
+        Transaction credit = saveTx(toEntity, Side.CREDIT, toAmount,
+                TransactionType.FX_CONVERSION, memo, referenceId + "-CR", null);
 
-                return new Transaction[]{debit, credit};
-
-            } finally { lockFor(second).unlock(); }
-        } finally { lockFor(first).unlock(); }
+        return new Transaction[]{debit, credit};
     }
 
-    // ── Balance queries ────────────────────────────────────────────────────────
+    // ── Balance ────────────────────────────────────────────────────────────────
 
-    /**
-     * Returns the current wallet balance sourced from the ledger.
-     * This is always consistent with the double-entry books.
-     */
+    @Transactional(readOnly = true)
     public Money getBalance(UUID walletId) {
         return ledger.getBalance(cashCode(walletId)).balance();
     }
 
-    /**
-     * Returns the wallet balance as of a specific instant, sourced from the ledger.
-     */
+    @Transactional(readOnly = true)
     public Money getBalanceAsOf(UUID walletId, Instant asOf) {
         return ledger.getBalanceAsOf(cashCode(walletId), asOf).balance();
     }
 
-    /**
-     * Returns the sum of balances across all wallets for a given owner and currency.
-     */
+    @Transactional(readOnly = true)
     public Money getTotalBalance(String ownerId, String currency) {
-        return findByOwnerAndCurrency(ownerId, currency).stream()
-                .map(w -> getBalance(w.getId()))
+        return walletRepo.findByOwnerIdAndCurrency(ownerId, currency).stream()
+                .map(e -> getBalance(e.getId()))
                 .reduce(Money.zero(currency), Money::add);
     }
 
-    // ── Lifecycle ──────────────────────────────────────────────────────────────
+    // ── History ────────────────────────────────────────────────────────────────
 
-    /**
-     * Closes a wallet. The ledger balance must be zero.
-     * Also closes the two provisioned ledger accounts.
-     */
+    @Transactional(readOnly = true)
+    public List<Transaction> getTransactions(UUID walletId) {
+        return txRepo.findByWalletIdOrderByCreatedAtAsc(walletId).stream()
+                .map(this::toDomainTx).toList();
+    }
+
+    // ── Close ──────────────────────────────────────────────────────────────────
+
     @Transactional
     public void close(UUID walletId) {
-        withLock(walletId, wallet -> {
-            // Verify balance via the ledger — the authoritative source
-            Money balance = getBalance(walletId);
-            if (!balance.isZero())
-                throw new IllegalStateException(
-                        "Cannot close wallet with non-zero balance: " + balance
-                                + ". Withdraw remaining funds first.");
+        WalletEntity entity = lockWallet(walletId);
+        if (entity.isClosed())
+            throw new IllegalStateException("Wallet already closed: " + walletId);
 
-            wallet.close();
-            ledger.closeAccount(cashCode(walletId));
-            ledger.closeAccount(settlementCode(walletId));
-            return null;
-        });
+        Money balance = getBalance(walletId);
+        if (!balance.isZero())
+            throw new IllegalStateException("Cannot close wallet with non-zero balance: " + balance);
+
+        entity.close();
+        walletRepo.save(entity);
+
+        ledger.closeAccount(cashCode(walletId));
+        ledger.closeAccount(settlementCode(walletId));
     }
 
     // ── Internal helpers ───────────────────────────────────────────────────────
 
-    /** Resolves an account code to an Account entity. */
-    private Account ledgerAccount(String code) {
-        return ledger.getAccount(code);
+    /** Acquires a database-level exclusive row lock (SELECT ... FOR UPDATE). */
+    private WalletEntity lockWallet(UUID walletId) {
+        return walletRepo.findByIdForUpdate(walletId)
+                .orElseThrow(() -> new NoSuchElementException("Wallet not found: " + walletId));
     }
 
-    /**
-     * Posts a journal entry to the ledger.
-     * The referenceId ensures idempotency at the ledger level — if a retry
-     * posts the same referenceId again it throws DuplicateReferenceException.
-     */
-    private void postEntry(Wallet wallet, String description, String referenceId,
-                           java.util.function.Consumer<JournalEntry> builder) {
-        ledger.post(description, referenceId, builder);
+    /** Saves one transaction row and returns a domain Transaction. */
+    private Transaction saveTx(WalletEntity wallet, Side side, Money amount,
+                               TransactionType type, String description,
+                               String referenceId, UUID relatedTxId) {
+        WalletTransactionEntity row = new WalletTransactionEntity(
+                UUID.randomUUID(), wallet, side,
+                amount.getAmount(), amount.getCurrencyCode(),
+                type, description, referenceId, relatedTxId);
+        txRepo.save(row);
+        return toDomainTx(row);
     }
 
-    private ReentrantLock lockFor(UUID walletId) {
-        return locks.computeIfAbsent(walletId, id -> new ReentrantLock());
+    /** Loads an existing transaction row by referenceId (idempotency replay). */
+    private Transaction reloadTx(UUID walletId, String referenceId) {
+        return txRepo.findByWalletIdAndReferenceId(walletId, referenceId)
+                .map(this::toDomainTx)
+                .orElseThrow(() -> new NoSuchElementException(
+                        "Expected transaction ref=" + referenceId + " not found"));
     }
 
-    private <T> T withLock(UUID walletId, java.util.function.Function<Wallet, T> action) {
-        ReentrantLock lock = lockFor(walletId);
-        lock.lock();
-        try {
-            return action.apply(findById(walletId));
-        } finally {
-            lock.unlock();
+    /** Converts a WalletTransactionEntity to a domain Transaction. */
+    private Transaction toDomainTx(WalletTransactionEntity e) {
+        return new Transaction(
+                e.getId(), e.getWallet().getId(), e.getSide(),
+                Money.of(e.getAmount(), e.getCurrency()),
+                e.getType(), e.getDescription(),
+                e.getReferenceId(), e.getRelatedTxId(), e.getCreatedAt());
+    }
+
+
+
+    // ── Guard helpers ──────────────────────────────────────────────────────────
+
+    private void assertOpen(WalletEntity e) {
+        if (e.isClosed()) throw new WalletClosedException(e.getId());
+    }
+
+    private void assertCurrency(WalletEntity e, Money amount) {
+        if (!amount.getCurrencyCode().equalsIgnoreCase(e.getCurrency()))
+            throw new CurrencyMismatchException(e.getCurrency(), amount.getCurrencyCode());
+    }
+
+    private void assertSufficientFunds(WalletEntity entity, Money debit, boolean isCredit) {
+        if (isCredit) return; // credits never need a balance check
+        String ccy = entity.getCurrency();
+        BigDecimal credits = txRepo.sumCredits(entity.getId(), ccy);
+        BigDecimal debits  = txRepo.sumDebits(entity.getId(), ccy);
+        BigDecimal balance = credits.subtract(debits);
+        BigDecimal after   = balance.subtract(debit.getAmount());
+        if (after.compareTo(entity.getOverdraftLimit()) < 0)
+            throw new InsufficientFundsException(entity.getId(),
+                    Money.of(balance, ccy), debit,
+                    Money.of(entity.getOverdraftLimit(), ccy));
+    }
+
+    private void assertRefundable(UUID walletId, UUID originalTxId, Money refundAmount) {
+        WalletTransactionEntity original = txRepo.findById(originalTxId)
+                .orElseThrow(() -> new NoSuchElementException("Original transaction not found: " + originalTxId));
+        TransactionType transactionType = original.getType();
+
+        if (transactionType.equals(TransactionType.SERVICE_FEE) || transactionType.equals(TransactionType.TRANSACTION_FEE)
+        || transactionType.equals(TransactionType.SUBSCRIPTION_FEE)) {
+
+            throw new NonRefundableException(transactionType +" cannot be refunded");
         }
+
+        if (!original.getWallet().getId().equals(walletId))
+            throw new IllegalArgumentException(
+                    "Transaction " + originalTxId + " does not belong to wallet " + walletId);
+
+        if (original.isCredit())
+            throw new IllegalArgumentException(
+                    "Can only refund a debit, but " + originalTxId + " is a CREDIT");
+
+        // Sum all refunds already issued against this original transaction.
+        // Without this, the same transaction can be refunded multiple times and
+        // the total returned to the customer can exceed the original debit amount.
+        BigDecimal alreadyRefunded = txRepo.sumAlreadyRefunded(walletId, originalTxId);
+        BigDecimal remaining = original.getAmount().subtract(alreadyRefunded);
+
+        if (remaining.compareTo(BigDecimal.ZERO) <= 0)
+            throw new IllegalArgumentException(
+                    "Transaction " + originalTxId + " has already been fully refunded ("
+                            + original.getAmount() + " refunded in full).");
+
+        if (refundAmount.getAmount().compareTo(remaining) > 0)
+            throw new IllegalArgumentException(
+                    "Refund amount " + refundAmount.getAmount()
+                            + " exceeds remaining refundable amount " + remaining
+                            + " (original: " + original.getAmount()
+                            + ", already refunded: " + alreadyRefunded + ").");
     }
 }

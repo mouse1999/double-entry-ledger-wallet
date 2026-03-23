@@ -1,0 +1,977 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>Fintech Platform Console</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com"/>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@300;400;500&display=swap" rel="stylesheet"/>
+    <style>
+        :root {
+          --bg:#0d0f0e; --bg1:#141714; --bg2:#1a1d1a; --bg3:#202420;
+          --border:#2a2f2a; --border2:#3a3f3a;
+          --text:#d4e0d0; --muted:#718a6e; --hint:#4a5a48;
+          --green:#4ade80; --green2:#22c55e; --red:#f87171;
+          --amber:#fbbf24; --blue:#60a5fa; --purple:#c084fc; --teal:#2dd4bf;
+          --mono:'IBM Plex Mono',monospace; --sans:'IBM Plex Sans',sans-serif;
+        }
+        *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+        body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.6;min-height:100vh;display:flex;flex-direction:column}
+        header{border-bottom:1px solid var(--border);padding:0 28px;height:52px;display:flex;align-items:center;gap:16px;background:var(--bg1);position:sticky;top:0;z-index:50}
+        .hlogo{font-family:var(--mono);font-size:13px;font-weight:600;color:var(--green);letter-spacing:.04em;display:flex;align-items:center;gap:8px}
+        .logo-dot{width:8px;height:8px;background:var(--green);border-radius:50%;animation:pulse 2s ease-in-out infinite}
+        @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+        .hstatus{font-family:var(--mono);font-size:11px;color:var(--muted);margin-left:auto}
+        .sok{color:var(--green)}
+        .layout{display:grid;grid-template-columns:230px 1fr 340px;flex:1;min-height:0;height:calc(100vh - 52px)}
+        nav{border-right:1px solid var(--border);padding:16px 0 20px;overflow-y:auto;background:var(--bg1)}
+        .ns{padding:0 14px;margin-bottom:18px}
+        .nl{font-family:var(--mono);font-size:10px;font-weight:600;color:var(--hint);letter-spacing:.12em;text-transform:uppercase;margin-bottom:5px;padding:0 4px}
+        .nl-w{color:#1a6060} .nl-s{color:#4a3a6a}
+        .ni{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:5px;cursor:pointer;font-size:12px;color:var(--muted);transition:all .12s;user-select:none}
+        .ni:hover{background:var(--bg3);color:var(--text)}
+        .ni.act{background:var(--bg3);color:var(--green)}
+        .ni.actw{background:var(--bg3);color:var(--teal)}
+        .ni.acts{background:var(--bg3);color:var(--purple)}
+        .nm{font-family:var(--mono);font-size:9px;font-weight:600;padding:2px 5px;border-radius:3px;flex-shrink:0}
+        .mg{background:#1a3a2a;color:var(--green)} .mp{background:#1a2a3a;color:var(--blue)} .md{background:#3a1a1a;color:var(--red)}
+        main{overflow-y:auto;padding:28px 32px;display:flex;flex-direction:column;gap:0}
+        .panel{display:none;animation:fi .18s ease}
+        .panel.active{display:flex;flex-direction:column;gap:20px}
+        @keyframes fi{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+        .ptitle{font-family:var(--mono);font-size:16px;font-weight:600;color:var(--text);margin-bottom:4px}
+        .ptw{color:var(--teal)} .pts{color:var(--purple)}
+        .pdesc{font-size:13px;color:var(--muted);line-height:1.5}
+        .pep{font-family:var(--mono);font-size:11px;color:var(--hint);margin-top:4px}
+        .fc{background:var(--bg1);border:1px solid var(--border);border-radius:8px;padding:20px}
+        .fg{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+        .fg3{grid-template-columns:1fr 1fr 1fr} .fg1{grid-template-columns:1fr}
+        .f{display:flex;flex-direction:column;gap:5px} .full{grid-column:1/-1}
+        label{font-family:var(--mono);font-size:10px;font-weight:600;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+        input,select,textarea{background:var(--bg2);border:1px solid var(--border);border-radius:5px;padding:8px 10px;font-family:var(--mono);font-size:13px;color:var(--text);outline:none;transition:border-color .12s;width:100%}
+        input:focus,select:focus,textarea:focus{border-color:var(--green)}
+        select option{background:var(--bg2)}
+        .btn{display:inline-flex;align-items:center;gap:7px;padding:9px 18px;border-radius:5px;border:1px solid transparent;font-family:var(--mono);font-size:12px;font-weight:600;cursor:pointer;transition:all .12s;letter-spacing:.04em}
+        .btn-p{background:var(--green);color:#0a1a0a;border-color:var(--green)} .btn-p:hover{background:var(--green2)}
+        .btn-t{background:var(--teal);color:#051a19;border-color:var(--teal)} .btn-t:hover{background:#14b8a6}
+        .btn-u{background:var(--purple);color:#110a1f;border-color:var(--purple)} .btn-u:hover{background:#a855f7}
+        .btn-g{background:transparent;color:var(--muted);border-color:var(--border2)} .btn-g:hover{background:var(--bg3);color:var(--text)}
+        .btn-d{background:transparent;color:var(--red);border-color:#3a1a1a} .btn-d:hover{background:#3a1a1a}
+        .btn-sm{padding:5px 12px;font-size:11px}
+        .le{display:flex;flex-direction:column;gap:8px}
+        .lr{display:grid;grid-template-columns:1fr 80px 120px 28px;gap:8px;align-items:center}
+        .rl{background:none;border:none;color:var(--hint);cursor:pointer;font-size:16px;padding:0;line-height:1;transition:color .12s} .rl:hover{color:var(--red)}
+        .alb{font-family:var(--mono);font-size:11px;color:var(--muted);background:none;border:1px dashed var(--border2);border-radius:5px;padding:7px 12px;cursor:pointer;transition:all .12s;width:100%;text-align:left} .alb:hover{border-color:var(--green);color:var(--green)}
+        .lp{border-left:1px solid var(--border);background:var(--bg1);display:flex;flex-direction:column;overflow:hidden}
+        .lh{padding:14px 16px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
+        .lt{font-family:var(--mono);font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.1em;text-transform:uppercase}
+        .les{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+        .le-e{background:var(--bg2);border:1px solid var(--border);border-radius:6px;overflow:hidden;font-family:var(--mono);font-size:11px;animation:fi .15s ease}
+        .leh{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--border);cursor:pointer;user-select:none}
+        .lb{font-size:10px;font-weight:600;padding:1px 6px;border-radius:3px;flex-shrink:0}
+        .lok{background:#1a3a2a;color:var(--green)} .lerr{background:#3a1a1a;color:var(--red)}
+        .lpath{color:var(--muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .ltime{color:var(--hint);font-size:10px;flex-shrink:0}
+        .lbody{padding:10px;color:var(--muted);line-height:1.55;white-space:pre-wrap;word-break:break-all;max-height:280px;overflow-y:auto;display:none}
+        .lbody.open{display:block}
+        .lempty{text-align:center;color:var(--hint);font-family:var(--mono);font-size:12px;padding:40px 20px;line-height:1.8}
+        .dt{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12px}
+        .dt th{text-align:left;padding:8px 12px;color:var(--hint);font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;border-bottom:1px solid var(--border)}
+        .dt td{padding:9px 12px;border-bottom:1px solid var(--border);color:var(--text);vertical-align:middle}
+        .dt tr:last-child td{border-bottom:none} .dt tr:hover td{background:var(--bg2)}
+        .tw{background:var(--bg1);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+        .tag{display:inline-block;font-family:var(--mono);font-size:10px;font-weight:600;padding:2px 7px;border-radius:3px}
+        .tg-asset{background:#1a2a3a;color:var(--blue)} .tg-liability{background:#3a2a1a;color:var(--amber)}
+        .tg-equity{background:#2a1a3a;color:var(--purple)} .tg-revenue{background:#1a3a2a;color:var(--green)} .tg-expense{background:#3a1a1a;color:var(--red)}
+        .tg-open{background:#1a3a2a;color:var(--green)} .tg-closed,.tg-cancelled,.tg-terminated{background:var(--bg3);color:var(--muted)}
+        .tg-active{background:#1a3a2a;color:var(--green)} .tg-trialing{background:#1a2a3a;color:var(--blue)}
+        .tg-past_due{background:#3a2a1a;color:var(--amber)} .tg-suspended{background:#3a1a1a;color:var(--red)}
+        .tg-debit{background:#2a1a3a;color:var(--purple)} .tg-credit{background:#1a3a2a;color:var(--green)}
+        .tg-balanced{background:#1a3a2a;color:var(--green)} .tg-unbalanced{background:#3a1a1a;color:var(--red)}
+        .tbs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+        .tbst{background:var(--bg1);border:1px solid var(--border);border-radius:8px;padding:14px 16px}
+        .tbsl{font-family:var(--mono);font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px}
+        .tbsv{font-family:var(--mono);font-size:20px;font-weight:600}
+        .tb-dr{color:var(--purple)} .tb-cr{color:var(--green)}
+        .bcg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+        .bc{background:var(--bg1);border:1px solid var(--border);border-radius:8px;padding:18px 20px}
+        .bcl{font-family:var(--mono);font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px}
+        .bcv{font-family:var(--mono);font-size:26px;font-weight:600;color:var(--teal)}
+        .pc{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+        .pcard{background:var(--bg1);border:1px solid var(--border);border-radius:8px;padding:16px;cursor:pointer;transition:all .12s}
+        .pcard:hover,.pcard.sel{border-color:var(--purple);background:var(--bg2)}
+        .pname{font-family:var(--mono);font-size:14px;font-weight:600;color:var(--text);margin-bottom:4px}
+        .pprice{font-family:var(--mono);font-size:20px;font-weight:600;color:var(--purple)}
+        .pcycle{font-family:var(--mono);font-size:10px;color:var(--muted)}
+        .pfeat{font-size:11px;color:var(--muted);margin-top:8px;line-height:1.7}
+        .pfeat span{color:var(--green)}
+        .sr{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+        hr.dv{border:none;border-top:1px solid var(--border);margin:4px 0}
+        .ht{font-family:var(--mono);font-size:11px;color:var(--hint)}
+        .em{color:var(--red);font-family:var(--mono);font-size:12px}
+        .sm{color:var(--green);font-family:var(--mono);font-size:12px}
+        .av{color:var(--green2);font-weight:500} .cv{color:var(--amber)}
+        .sc{overflow-y:auto;max-height:380px}
+        @media(max-width:1200px){.layout{grid-template-columns:200px 1fr 300px}}
+        @media(max-width:900px){.layout{grid-template-columns:1fr;height:auto}nav{display:none}.lp{height:320px;border-left:none;border-top:1px solid var(--border)}}
+    </style>
+</head>
+<body>
+<header>
+    <div class="hlogo"><span class="logo-dot"></span>FINTECH CONSOLE</div>
+    <span class="hstatus" id="api-status">connecting…</span>
+</header>
+<div class="layout">
+
+    <nav>
+        <div class="ns">
+            <div class="nl">Ledger</div>
+            <div class="ni act" onclick="show('la',this)"><span class="nm mg">GET</span>Accounts</div>
+            <div class="ni" onclick="show('ca',this)"><span class="nm mp">POST</span>Create account</div>
+            <div class="ni" onclick="show('gb',this)"><span class="nm mg">GET</span>Account balance</div>
+            <div class="ni" onclick="show('gh',this)"><span class="nm mg">GET</span>Account history</div>
+            <div class="ni" onclick="show('cla',this)"><span class="nm md">DEL</span>Close account</div>
+            <div class="ni" onclick="show('je',this)"><span class="nm mp">POST</span>Journal entry</div>
+            <div class="ni" onclick="show('tr',this)"><span class="nm mp">POST</span>Transfer</div>
+            <div class="ni" onclick="show('rv',this)"><span class="nm mp">POST</span>Reverse entry</div>
+            <div class="ni" onclick="show('tb',this)"><span class="nm mg">GET</span>Trial balance</div>
+        </div>
+        <div class="ns">
+            <div class="nl nl-w">Wallets</div>
+            <div class="ni" onclick="show('wl',this)"><span class="nm mg">GET</span>List wallets</div>
+            <div class="ni" onclick="show('wc',this)"><span class="nm mp">POST</span>Create wallet</div>
+            <div class="ni" onclick="show('wb',this)"><span class="nm mg">GET</span>Balance</div>
+            <div class="ni" onclick="show('wst',this)"><span class="nm mg">GET</span>Statement</div>
+            <div class="ni" onclick="show('wtxns',this)"><span class="nm mg">GET</span>Transactions</div>
+            <div class="ni" onclick="show('wdep',this)"><span class="nm mp">POST</span>Deposit</div>
+            <div class="ni" onclick="show('wwd',this)"><span class="nm mp">POST</span>Withdraw</div>
+            <div class="ni" onclick="show('wsp',this)"><span class="nm mp">POST</span>Send payment</div>
+            <div class="ni" onclick="show('wrp',this)"><span class="nm mp">POST</span>Receive payment</div>
+            <div class="ni" onclick="show('wfee',this)"><span class="nm mp">POST</span>Charge fee</div>
+            <div class="ni" onclick="show('wrf',this)"><span class="nm mp">POST</span>Refund</div>
+            <div class="ni" onclick="show('wtr',this)"><span class="nm mp">POST</span>W→W Transfer</div>
+            <div class="ni" onclick="show('wcl',this)"><span class="nm md">DEL</span>Close wallet</div>
+        </div>
+        <div class="ns">
+            <div class="nl nl-s">Subscriptions</div>
+            <div class="ni" onclick="show('spl',this)"><span class="nm mg">GET</span>Browse plans</div>
+            <div class="ni" onclick="show('ssub',this)"><span class="nm mp">POST</span>Subscribe</div>
+            <div class="ni" onclick="show('sv',this)"><span class="nm mg">GET</span>View subscription</div>
+            <div class="ni" onclick="show('sch',this)"><span class="nm mp">POST</span>Change plan</div>
+            <div class="ni" onclick="show('sbill',this)"><span class="nm mp">POST</span>Bill wallet</div>
+            <div class="ni" onclick="show('scan',this)"><span class="nm mp">POST</span>Cancel</div>
+            <div class="ni" onclick="show('srea',this)"><span class="nm mp">POST</span>Reactivate</div>
+            <div class="ni" onclick="show('sown',this)"><span class="nm mg">GET</span>Owner subs</div>
+            <div class="ni" onclick="show('srun',this)"><span class="nm mp">POST</span>Billing run</div>
+        </div>
+    </nav>
+
+    <main>
+
+        <!-- ═══ LEDGER ═══ -->
+        <div class="panel active" id="panel-la">
+            <div><div class="ptitle">All Accounts</div><div class="pdesc">Full chart of accounts with type, currency and status.</div><div class="pep">GET /api/v1/accounts</div></div>
+            <div class="sr"><button class="btn btn-p" onclick="loadAccounts()">↻ Refresh</button></div>
+            <div class="tw sc" id="accts-tbl"><div style="padding:24px;text-align:center;color:var(--hint);font-family:var(--mono);font-size:12px">Click Refresh to load accounts</div></div>
+        </div>
+
+        <div class="panel" id="panel-ca">
+            <div><div class="ptitle">Create Account</div><div class="pdesc">Add a new account to the chart of accounts.</div><div class="pep">POST /api/v1/accounts</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f"><label>Code</label><input id="ca-code" placeholder="CASH_001" style="text-transform:uppercase"/></div>
+                <div class="f"><label>Name</label><input id="ca-name" placeholder="Cash &amp; Cash Equivalents"/></div>
+                <div class="f"><label>Type</label><select id="ca-type"><option>ASSET</option><option>LIABILITY</option><option>EQUITY</option><option>REVENUE</option><option>EXPENSE</option></select></div>
+                <div class="f"><label>Currency</label><select id="ca-ccy"><option>USD</option><option>EUR</option><option>GBP</option><option>NGN</option></select></div>
+            </div><div style="margin-top:16px"><button class="btn btn-p" onclick="createAccount()">Create account</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-gb">
+            <div><div class="ptitle">Account Balance</div><div class="pdesc">Current or historical balance for any account.</div><div class="pep">GET /api/v1/accounts/{code}/balance</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f"><label>Account Code</label><input id="gb-code" placeholder="CASH"/></div>
+                <div class="f"><label>As Of (optional)</label><input id="gb-asof" placeholder="2024-01-31T23:59:59Z"/></div>
+            </div><div style="margin-top:16px"><button class="btn btn-p" onclick="getBalance()">Fetch balance</button></div></div>
+            <div id="bal-res"></div>
+        </div>
+
+        <div class="panel" id="panel-gh">
+            <div><div class="ptitle">Account History</div><div class="pdesc">Full audit trail of every posted ledger entry.</div><div class="pep">GET /api/v1/accounts/{code}/history</div></div>
+            <div class="fc"><div class="fg fg1"><div class="f"><label>Account Code</label><input id="gh-code" placeholder="CASH"/></div></div>
+                <div style="margin-top:16px"><button class="btn btn-p" onclick="getHistory()">Load history</button></div></div>
+            <div class="tw sc" id="hist-tbl" style="display:none"></div>
+        </div>
+
+        <div class="panel" id="panel-cla">
+            <div><div class="ptitle">Close Account</div><div class="pdesc">Permanently close an account. Balance must be zero.</div><div class="pep">DELETE /api/v1/accounts/{code}</div></div>
+            <div class="fc"><div class="fg fg1"><div class="f"><label>Account Code</label><input id="cla-code" placeholder="TEMP_ACCOUNT"/></div></div>
+                <div style="margin-top:16px"><button class="btn btn-d" onclick="closeAccount()">Close account</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-je">
+            <div><div class="ptitle">Post Journal Entry</div><div class="pdesc">Post a compound double-entry transaction. Debits must equal credits.</div><div class="pep">POST /api/v1/journal-entries</div></div>
+            <div class="fc">
+                <div class="fg">
+                    <div class="f full"><label>Description</label><input id="je-desc" placeholder="Invoice #42 — consulting services"/></div>
+                    <div class="f"><label>Reference ID</label><input id="je-ref" placeholder="INV-42 (optional)"/></div>
+                    <div class="f" style="display:flex;align-items:flex-end"><button class="btn btn-g btn-sm" onclick="genRef('je-ref')">⚡ Generate</button></div>
+                </div>
+                <hr class="dv" style="margin:16px 0"/>
+                <div style="margin-bottom:10px"><label>Lines — Debits must equal Credits</label></div>
+                <div class="le" id="lines-ed"></div>
+                <div style="margin-top:8px"><button class="alb" onclick="addLine()">+ Add line</button></div>
+                <hr class="dv" style="margin:16px 0"/>
+                <div id="je-check" class="ht"></div>
+                <div style="margin-top:12px"><button class="btn btn-p" onclick="postEntry()">Post entry</button></div>
+            </div>
+        </div>
+
+        <div class="panel" id="panel-tr">
+            <div><div class="ptitle">Transfer</div><div class="pdesc">Simple two-account money transfer. Debits source, credits destination.</div><div class="pep">POST /api/v1/transfers</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f"><label>From Account</label><input id="tr-from" placeholder="CASH"/></div>
+                <div class="f"><label>To Account</label><input id="tr-to" placeholder="EXP_RENT"/></div>
+                <div class="f"><label>Amount</label><input id="tr-amount" type="number" step="0.01" min="0.01" placeholder="1000.00"/></div>
+                <div class="f"><label>Currency</label><select id="tr-ccy"><option>USD</option><option>EUR</option><option>GBP</option><option>NGN</option></select></div>
+                <div class="f full"><label>Description</label><input id="tr-desc" placeholder="Rent payment — January"/></div>
+                <div class="f"><label>Reference ID</label><input id="tr-ref" placeholder="RENT-JAN-2024"/></div>
+                <div class="f" style="display:flex;align-items:flex-end"><button class="btn btn-g btn-sm" onclick="genRef('tr-ref')">⚡ Generate</button></div>
+            </div><div style="margin-top:16px"><button class="btn btn-p" onclick="doTransfer()">Execute transfer</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-rv">
+            <div><div class="ptitle">Reverse Journal Entry</div><div class="pdesc">Creates a mirror entry that cancels the original. Original is marked REVERSED.</div><div class="pep">POST /api/v1/journal-entries/{id}/reverse</div></div>
+            <div class="fc"><div class="fg fg1">
+                <div class="f"><label>Journal Entry ID (UUID)</label><input id="rv-id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                <div class="f"><label>Reason</label><input id="rv-reason" placeholder="Customer cancelled order"/></div>
+            </div><div style="margin-top:16px"><button class="btn btn-d" onclick="reverseEntry()">Reverse entry</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-tb">
+            <div><div class="ptitle">Trial Balance</div><div class="pdesc">Total debits must equal total credits. Imbalance = ledger bug.</div><div class="pep">GET /api/v1/trial-balance</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f"><label>Currency</label><select id="tb-ccy"><option>USD</option><option>EUR</option><option>GBP</option><option>NGN</option></select></div>
+                <div class="f" style="display:flex;align-items:flex-end"><button class="btn btn-p" onclick="loadTrialBalance()">Run trial balance</button></div>
+            </div></div>
+            <div id="tb-stats" style="display:none"><div class="tbs" id="tb-totals"></div></div>
+            <div class="tw sc" id="tb-tbl" style="display:none"></div>
+        </div>
+
+        <!-- ═══ WALLETS ═══ -->
+        <div class="panel" id="panel-wl">
+            <div><div class="ptitle ptw">Wallets by Owner</div><div class="pdesc">List all wallets for a given owner ID.</div><div class="pep">GET /api/v1/wallets/owner/{ownerId}</div></div>
+            <div class="fc"><div class="fg fg1"><div class="f"><label>Owner ID</label><input id="wl-owner" placeholder="alice"/></div></div>
+                <div style="margin-top:16px"><button class="btn btn-t" onclick="listWallets()">List wallets</button></div></div>
+            <div class="tw sc" id="wl-tbl" style="display:none"></div>
+        </div>
+
+        <div class="panel" id="panel-wc">
+            <div><div class="ptitle ptw">Create Wallet</div><div class="pdesc">Opens a new wallet and provisions its double-entry ledger accounts automatically.</div><div class="pep">POST /api/v1/wallets</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f"><label>Owner ID</label><input id="wc-owner" placeholder="alice"/></div>
+                <div class="f"><label>Name</label><input id="wc-name" placeholder="Main USD Account"/></div>
+                <div class="f"><label>Currency</label><select id="wc-ccy"><option>USD</option><option>EUR</option><option>GBP</option><option>NGN</option></select></div>
+                <div class="f"><label>Overdraft Limit (optional)</label><input id="wc-od" type="number" step="0.01" placeholder="0.00"/></div>
+            </div><div style="margin-top:16px"><button class="btn btn-t" onclick="createWallet()">Create wallet</button></div></div>
+            <div id="wc-res"></div>
+        </div>
+
+        <div class="panel" id="panel-wb">
+            <div><div class="ptitle ptw">Wallet Balance</div><div class="pdesc">Balance sourced from the double-entry ledger — always authoritative.</div><div class="pep">GET /api/v1/wallets/{id}/balance</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f full"><label>Wallet ID</label><input id="wb-id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                <div class="f"><label>As Of (optional)</label><input id="wb-asof" placeholder="2024-01-31T23:59:59Z"/></div>
+                <div class="f" style="display:flex;align-items:flex-end"><button class="btn btn-t" onclick="walletBalance()">Fetch balance</button></div>
+            </div></div>
+            <div id="wb-res"></div>
+        </div>
+
+        <div class="panel" id="panel-wst">
+            <div><div class="ptitle ptw">Wallet Statement</div><div class="pdesc">Full transaction list with running balance after each entry.</div><div class="pep">GET /api/v1/wallets/{id}/statement</div></div>
+            <div class="fc"><div class="fg fg1"><div class="f"><label>Wallet ID</label><input id="wst-id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div></div>
+                <div style="margin-top:16px"><button class="btn btn-t" onclick="walletStatement()">Load statement</button></div></div>
+            <div class="tw sc" id="wst-tbl" style="display:none"></div>
+        </div>
+
+        <div class="panel" id="panel-wtxns">
+            <div><div class="ptitle ptw">Transaction Log</div><div class="pdesc">All transactions for a wallet with full IDs. Click any debit row to pre-fill the Refund panel.</div><div class="pep">GET /api/v1/wallets/{id}/transactions</div></div>
+            <div class="fc"><div class="fg" style="align-items:flex-end">
+                <div class="f full"><label>Wallet ID</label><input id="wtxns-id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                <div class="f" style="grid-column:1/-1"><div class="sr" style="gap:8px">
+                    <button class="btn btn-t" onclick="loadTransactions()">Load transactions</button>
+                    <select id="wtxns-filter" style="max-width:160px" onchange="filterTransactions()">
+                        <option value="">All types</option>
+                        <option value="DEPOSIT">DEPOSIT</option>
+                        <option value="WITHDRAWAL">WITHDRAWAL</option>
+                        <option value="PAYMENT_SENT">PAYMENT_SENT</option>
+                        <option value="PAYMENT_RECEIVED">PAYMENT_RECEIVED</option>
+                        <option value="FEE">FEE</option>
+                        <option value="REFUND">REFUND</option>
+                        <option value="FX_CONVERSION">FX_CONVERSION</option>
+                    </select>
+                    <span class="ht" id="wtxns-hint"></span>
+                </div></div>
+            </div></div>
+            <div class="tw sc" id="wtxns-tbl" style="display:none"></div>
+        </div>
+
+        <div class="panel" id="panel-wdep">
+            <div><div class="ptitle ptw">Deposit</div><div class="pdesc">Credit money into a wallet. Posts a double-entry journal entry automatically.</div><div class="pep">POST /api/v1/wallets/{id}/deposit</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f full"><label>Wallet ID</label><input id="wdep-id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                <div class="f"><label>Amount</label><input id="wdep-amt" type="number" step="0.01" min="0.01" placeholder="500.00"/></div>
+                <div class="f"><label>Currency</label><select id="wdep-ccy"><option>USD</option><option>EUR</option><option>GBP</option><option>NGN</option></select></div>
+                <div class="f"><label>Reference ID</label><input id="wdep-ref" placeholder="DEP-001"/></div>
+                <div class="f" style="display:flex;align-items:flex-end"><button class="btn btn-g btn-sm" onclick="genRef('wdep-ref')">⚡ Generate</button></div>
+            </div><div style="margin-top:16px"><button class="btn btn-t" onclick="walletDeposit()">Deposit</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-wwd">
+            <div><div class="ptitle ptw">Withdraw</div><div class="pdesc">Debit money out of a wallet. Fails if balance would breach overdraft limit.</div><div class="pep">POST /api/v1/wallets/{id}/withdraw</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f full"><label>Wallet ID</label><input id="wwd-id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                <div class="f"><label>Amount</label><input id="wwd-amt" type="number" step="0.01" min="0.01" placeholder="100.00"/></div>
+                <div class="f"><label>Currency</label><select id="wwd-ccy"><option>USD</option><option>EUR</option><option>GBP</option><option>NGN</option></select></div>
+                <div class="f"><label>Reference ID</label><input id="wwd-ref" placeholder="WD-001"/></div>
+                <div class="f" style="display:flex;align-items:flex-end"><button class="btn btn-g btn-sm" onclick="genRef('wwd-ref')">⚡ Generate</button></div>
+            </div><div style="margin-top:16px"><button class="btn btn-t" onclick="walletWithdraw()">Withdraw</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-wsp">
+            <div><div class="ptitle ptw">Send Payment</div><div class="pdesc">Record an outbound payment from this wallet.</div><div class="pep">POST /api/v1/wallets/{id}/send</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f full"><label>Wallet ID</label><input id="wsp-id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                <div class="f"><label>Amount</label><input id="wsp-amt" type="number" step="0.01" min="0.01" placeholder="250.00"/></div>
+                <div class="f"><label>Currency</label><select id="wsp-ccy"><option>USD</option><option>EUR</option><option>GBP</option><option>NGN</option></select></div>
+                <div class="f full"><label>Description</label><input id="wsp-desc" placeholder="Rent payment — January"/></div>
+                <div class="f"><label>Reference ID</label><input id="wsp-ref" placeholder="PAY-001"/></div>
+                <div class="f" style="display:flex;align-items:flex-end"><button class="btn btn-g btn-sm" onclick="genRef('wsp-ref')">⚡ Generate</button></div>
+            </div><div style="margin-top:16px"><button class="btn btn-t" onclick="walletSend()">Send payment</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-wrp">
+            <div><div class="ptitle ptw">Receive Payment</div><div class="pdesc">Record an inbound payment to this wallet.</div><div class="pep">POST /api/v1/wallets/{id}/receive</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f full"><label>Wallet ID</label><input id="wrp-id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                <div class="f"><label>Amount</label><input id="wrp-amt" type="number" step="0.01" min="0.01" placeholder="1000.00"/></div>
+                <div class="f"><label>Currency</label><select id="wrp-ccy"><option>USD</option><option>EUR</option><option>GBP</option><option>NGN</option></select></div>
+                <div class="f full"><label>Description</label><input id="wrp-desc" placeholder="Invoice INV-42 payment received"/></div>
+                <div class="f"><label>Reference ID</label><input id="wrp-ref" placeholder="RCV-001"/></div>
+                <div class="f" style="display:flex;align-items:flex-end"><button class="btn btn-g btn-sm" onclick="genRef('wrp-ref')">⚡ Generate</button></div>
+            </div><div style="margin-top:16px"><button class="btn btn-t" onclick="walletReceive()">Receive payment</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-wfee">
+            <div><div class="ptitle ptw">Charge Fee</div><div class="pdesc">Deduct a platform fee from a wallet.</div><div class="pep">POST /api/v1/wallets/{id}/fee</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f full"><label>Wallet ID</label><input id="wfee-id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                <div class="f"><label>Amount</label><input id="wfee-amt" type="number" step="0.01" min="0.01" placeholder="2.99"/></div>
+                <div class="f"><label>Currency</label><select id="wfee-ccy"><option>USD</option><option>EUR</option><option>GBP</option><option>NGN</option></select></div>
+                <div class="f"><label>Fee Type</label><select id="wfee-type"><option value="TRANSACTION_FEE">TRANSACTION_FEE</option><option value="SERVICE_FEE">SERVICE_FEE</option><option value="SUBSCRIPTION_FEE">SUBSCRIPTION_FEE</option></select></div>
+                <div class="f full"><label>Description</label><input id="wfee-desc" placeholder="Monthly platform fee"/></div>
+            </div><div style="margin-top:16px"><button class="btn btn-t" onclick="walletFee()">Charge fee</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-wrf">
+            <div><div class="ptitle ptw">Refund Transaction</div><div class="pdesc">Credit back a previous debit. Enter the wallet ID, load its debit transactions, then click a row to select it — or paste the transaction ID directly.</div><div class="pep">POST /api/v1/wallets/{id}/refund/{txId}</div></div>
+            <div class="fc">
+                <div class="fg">
+                    <div class="f full"><label>Wallet ID</label>
+                        <div style="display:flex;gap:8px">
+                            <input id="wrf-id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" style="flex:1"/>
+                            <button class="btn btn-g btn-sm" onclick="loadRefundableTxns()" style="white-space:nowrap;flex-shrink:0">↻ Load debits</button>
+                        </div>
+                    </div>
+                </div>
+                <div id="wrf-txns-wrap" style="display:none;margin-top:4px">
+                    <div style="margin-bottom:6px"><label>Select a debit to refund (click row)</label></div>
+                    <div class="tw sc" style="max-height:220px" id="wrf-txns-tbl"></div>
+                </div>
+                <hr class="dv" style="margin:16px 0"/>
+                <div class="fg">
+                    <div class="f full"><label>Original Transaction ID <span style="color:var(--teal)">(auto-filled on row click)</span></label><input id="wrf-txid" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                    <div class="f"><label>Refund Amount</label><input id="wrf-amt" type="number" step="0.01" min="0.01" placeholder="50.00"/></div>
+                    <div class="f"><label>Currency</label><select id="wrf-ccy"><option>USD</option><option>EUR</option><option>GBP</option><option>NGN</option></select></div>
+                    <div class="f"><label>Reference ID</label><input id="wrf-ref" placeholder="RFD-001"/></div>
+                    <div class="f" style="display:flex;align-items:flex-end"><button class="btn btn-g btn-sm" onclick="genRef('wrf-ref')">⚡ Generate</button></div>
+                </div>
+                <div style="margin-top:16px"><button class="btn btn-t" onclick="walletRefund()">Refund</button></div>
+            </div>
+        </div>
+
+        <div class="panel" id="panel-wtr">
+            <div><div class="ptitle ptw">Wallet-to-Wallet Transfer</div><div class="pdesc">Move money between two wallets in the same currency. Posted as a single 4-line journal entry.</div><div class="pep">POST /api/v1/wallets/transfer</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f"><label>From Wallet ID</label><input id="wtr-from" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                <div class="f"><label>To Wallet ID</label><input id="wtr-to" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                <div class="f"><label>Amount</label><input id="wtr-amt" type="number" step="0.01" min="0.01" placeholder="250.00"/></div>
+                <div class="f"><label>Currency</label><select id="wtr-ccy"><option>USD</option><option>EUR</option><option>GBP</option><option>NGN</option></select></div>
+                <div class="f full"><label>Description</label><input id="wtr-desc" placeholder="Peer transfer — rent split"/></div>
+                <div class="f"><label>Reference ID</label><input id="wtr-ref" placeholder="TRF-001"/></div>
+                <div class="f" style="display:flex;align-items:flex-end"><button class="btn btn-g btn-sm" onclick="genRef('wtr-ref')">⚡ Generate</button></div>
+            </div><div style="margin-top:16px"><button class="btn btn-t" onclick="walletTransfer()">Transfer</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-wcl">
+            <div><div class="ptitle ptw">Close Wallet</div><div class="pdesc">Permanently close a wallet. Balance must be zero — withdraw all funds first.</div><div class="pep">DELETE /api/v1/wallets/{id}</div></div>
+            <div class="fc"><div class="fg fg1"><div class="f"><label>Wallet ID</label><input id="wcl-id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div></div>
+                <div style="margin-top:16px"><button class="btn btn-d" onclick="closeWallet()">Close wallet</button></div></div>
+        </div>
+
+        <!-- ═══ SUBSCRIPTIONS ═══ -->
+        <div class="panel" id="panel-spl">
+            <div><div class="ptitle pts">Available Plans</div><div class="pdesc">All active plans offered by the platform. Click a card to pre-fill the Subscribe panel.</div><div class="pep">GET /api/v1/subscriptions/plans</div></div>
+            <div class="sr"><button class="btn btn-u" onclick="loadPlans()">↻ Load plans</button></div>
+            <div class="pc" id="plan-cards"><div style="color:var(--hint);font-family:var(--mono);font-size:12px">Click Load plans</div></div>
+        </div>
+
+        <div class="panel" id="panel-ssub">
+            <div><div class="ptitle pts">Subscribe</div><div class="pdesc">Subscribe a wallet to a plan. Trial plans start in TRIALING status and charge on expiry. Paid plans without a trial charge immediately.</div><div class="pep">POST /api/v1/subscriptions/wallets/{walletId}/subscribe</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f"><label>Wallet ID</label><input id="ss-wallet" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                <div class="f"><label>Plan Code</label><select id="ss-plan"><option value="FREE">FREE</option><option value="STARTER">STARTER</option><option value="PRO">PRO</option><option value="BUSINESS">BUSINESS</option></select></div>
+            </div><div style="margin-top:16px"><button class="btn btn-u" onclick="subscribePlan()">Subscribe</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-sv">
+            <div><div class="ptitle pts">View Subscription</div><div class="pdesc">Current subscription for a wallet — status, billing period, and usage.</div><div class="pep">GET /api/v1/subscriptions/wallets/{walletId}</div></div>
+            <div class="fc"><div class="fg fg1"><div class="f"><label>Wallet ID</label><input id="sv-wallet" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div></div>
+                <div style="margin-top:16px"><button class="btn btn-u" onclick="viewSubscription()">Get subscription</button></div></div>
+            <div id="sv-res"></div>
+        </div>
+
+        <div class="panel" id="panel-sch">
+            <div><div class="ptitle pts">Change Plan</div><div class="pdesc">Upgrade or downgrade immediately. Cancels current subscription and starts a new one on the target plan.</div><div class="pep">POST /api/v1/subscriptions/wallets/{walletId}/change</div></div>
+            <div class="fc"><div class="fg">
+                <div class="f"><label>Wallet ID</label><input id="sch-wallet" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div>
+                <div class="f"><label>New Plan Code</label><select id="sch-plan"><option value="FREE">FREE</option><option value="STARTER">STARTER</option><option value="PRO">PRO</option><option value="BUSINESS">BUSINESS</option></select></div>
+            </div><div style="margin-top:16px"><button class="btn btn-u" onclick="changePlan()">Change plan</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-sbill">
+            <div><div class="ptitle pts">Bill Wallet</div><div class="pdesc">Manually trigger one billing cycle. Deducts the plan fee and advances the billing period.</div><div class="pep">POST /api/v1/subscriptions/wallets/{walletId}/bill</div></div>
+            <div class="fc"><div class="fg fg1"><div class="f"><label>Wallet ID</label><input id="sbill-wallet" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div></div>
+                <div style="margin-top:16px"><button class="btn btn-u" onclick="billWallet()">Bill now</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-scan">
+            <div><div class="ptitle pts">Cancel Subscription</div><div class="pdesc">Cancel at end of current billing period. Access continues until the period ends.</div><div class="pep">POST /api/v1/subscriptions/wallets/{walletId}/cancel</div></div>
+            <div class="fc"><div class="fg fg1"><div class="f"><label>Wallet ID</label><input id="scan-wallet" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div></div>
+                <div style="margin-top:16px"><button class="btn btn-d" onclick="cancelSubscription()">Cancel subscription</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-srea">
+            <div><div class="ptitle pts">Reactivate</div><div class="pdesc">Reactivate a SUSPENDED subscription after resolving the billing issue. Triggers an immediate billing attempt.</div><div class="pep">POST /api/v1/subscriptions/wallets/{walletId}/reactivate</div></div>
+            <div class="fc"><div class="fg fg1"><div class="f"><label>Wallet ID</label><input id="srea-wallet" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/></div></div>
+                <div style="margin-top:16px"><button class="btn btn-u" onclick="reactivateSubscription()">Reactivate</button></div></div>
+        </div>
+
+        <div class="panel" id="panel-sown">
+            <div><div class="ptitle pts">Owner Subscriptions</div><div class="pdesc">All subscriptions for an owner across all their wallets.</div><div class="pep">GET /api/v1/subscriptions/owner/{ownerId}</div></div>
+            <div class="fc"><div class="fg fg1"><div class="f"><label>Owner ID</label><input id="sown-owner" placeholder="alice"/></div></div>
+                <div style="margin-top:16px"><button class="btn btn-u" onclick="ownerSubscriptions()">Load</button></div></div>
+            <div class="tw sc" id="sown-tbl" style="display:none"></div>
+        </div>
+
+        <div class="panel" id="panel-srun">
+            <div><div class="ptitle pts">Billing Run</div><div class="pdesc">Process the full billing cycle for all subscriptions due for renewal or with expired trials. In production this runs on a daily scheduler.</div><div class="pep">POST /api/v1/subscriptions/billing/run</div></div>
+            <div class="sr"><button class="btn btn-u" onclick="billingRun()">▶ Run billing cycle</button></div>
+            <div id="srun-res"></div>
+        </div>
+
+    </main>
+
+    <div class="lp">
+        <div class="lh"><span class="lt">Response Log</span><button class="btn btn-g btn-sm" onclick="clearLog()">Clear</button></div>
+        <div class="les" id="log-entries"><div class="lempty">No requests yet.<br/>Make an API call to<br/>see responses here.</div></div>
+    </div>
+
+</div><!-- /layout -->
+
+<script>
+    const API='/api/v1';
+    let lc=0;
+
+    function show(key,el){
+      document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+      document.querySelectorAll('.ni').forEach(n=>n.classList.remove('act','actw','acts'));
+      document.getElementById('panel-'+key).classList.add('active');
+      if(el){
+        const sec=el.closest('.ns');
+        const lbl=sec&&sec.querySelector('.nl');
+        if(lbl&&lbl.classList.contains('nl-w'))el.classList.add('actw');
+        else if(lbl&&lbl.classList.contains('nl-s'))el.classList.add('acts');
+        else el.classList.add('act');
+      }
+    }
+
+    async function api(method,path,body){
+      const t=Date.now(),full=API+path,opts={method,headers:{}};
+      if(body!==undefined&&['POST','PUT','PATCH'].includes(method)){opts.body=JSON.stringify(body);opts.headers['Content-Type']='application/json';}
+      try{
+        const r=await fetch(full,opts);
+        let d;try{d=await r.json();}catch{d={};}
+        logR(method,full,r.status,d,Date.now()-t);
+        return{ok:r.ok,status:r.status,data:d};
+      }catch(e){logR(method,full,0,{error:String(e)},Date.now()-t);return{ok:false,status:0,data:{error:String(e)}};}
+    }
+
+    function logR(method,path,status,data,ms){
+      const el=document.getElementById('log-entries');
+      const em=el.querySelector('.lempty');if(em)em.remove();
+      const ok=status>=200&&status<300,short=path.replace('/api/v1',''),id='l'+(++lc);
+      const d=document.createElement('div');d.className='le-e';
+      d.innerHTML=`<div class="leh" onclick="tlg('${id}')"><span class="lb ${ok?'lok':'lerr'}">${status||'ERR'}</span><span style="font-family:var(--mono);font-size:10px;color:var(--muted);flex-shrink:0">${method}</span><span class="lpath">${short}</span><span class="ltime">${ms}ms</span></div><div class="lbody" id="${id}">${hl(JSON.stringify(data,null,2))}</div>`;
+      el.insertBefore(d,el.firstChild);
+    }
+
+    function tlg(id){document.getElementById(id).classList.toggle('open');}
+
+    function hl(json){
+      return json.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+        .replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,m=>{
+          let c='color:var(--blue)';
+          if(/^"/.test(m))c=/:$/.test(m)?'color:var(--teal)':'color:var(--green)';
+          else if(/true|false/.test(m))c='color:var(--amber)';
+          else if(/null/.test(m))c='color:var(--muted)';
+          else c='color:var(--purple)';
+          return`<span style="${c}">${m}</span>`;
+        });
+    }
+
+    function clearLog(){document.getElementById('log-entries').innerHTML='<div class="lempty">No requests yet.<br/>Make an API call to<br/>see responses here.</div>';lc=0;}
+    function genRef(id){const el=document.getElementById(id);if(el)el.value='REF-'+Date.now()+'-'+Math.random().toString(36).slice(2,6).toUpperCase();}
+    function tag(t){return`<span class="tag tg-${(t||'').toLowerCase()}">${t||'?'}</span>`;}
+    function fmtD(iso){if(!iso)return'—';try{return new Date(iso).toLocaleString();}catch{return iso;}}
+    function amt(v){return`<span class="av">${Number(v).toFixed(2)}</span>`;}
+
+    // Health
+    async function chk(){
+      try{const r=await fetch('/api/v1/accounts');const el=document.getElementById('api-status');
+        if(r.status<500){el.textContent='● API connected';el.className='hstatus sok';}
+        else{el.textContent='○ API error '+r.status;el.className='hstatus';}}
+      catch{document.getElementById('api-status').textContent='○ API unreachable';}
+    }chk();
+
+    // ═══ LEDGER ═══
+    async function loadAccounts(){
+      const r=await api('GET','/accounts');if(!r.ok)return;
+      const rows=r.data.length===0?'<tr><td colspan="5" style="text-align:center;color:var(--hint)">No accounts</td></tr>'
+        :r.data.map(a=>`<tr><td><span class="cv">${a.code}</span></td><td>${a.name}</td><td>${tag(a.type)}</td><td>${a.currency}</td><td>${tag(a.status==='OPEN'?'open':'closed')}</td></tr>`).join('');
+      document.getElementById('accts-tbl').innerHTML=`<table class="dt"><thead><tr><th>Code</th><th>Name</th><th>Type</th><th>CCY</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>`;
+    }
+
+    async function createAccount(){
+      const code=document.getElementById('ca-code').value.trim().toUpperCase();
+      const name=document.getElementById('ca-name').value.trim();
+      const type=document.getElementById('ca-type').value;
+      const currency=document.getElementById('ca-ccy').value;
+      if(!code||!name)return alert('Code and name required.');
+      await api('POST','/accounts',{code,name,type,currency});
+    }
+
+    async function getBalance(){
+      const code=document.getElementById('gb-code').value.trim().toUpperCase();
+      const asOf=document.getElementById('gb-asof').value.trim();
+      if(!code)return alert('Enter account code.');
+      const r=await api('GET',`/accounts/${code}/balance`+(asOf?`?asOf=${encodeURIComponent(asOf)}`:''));
+      const el=document.getElementById('bal-res');
+      if(r.ok){const b=r.data;el.innerHTML=`<div class="bc"><div class="bcl">${b.accountCode} — ${b.accountType}</div><div class="bcv">${b.currency} ${amt(b.balance)}</div><div style="margin-top:8px;font-family:var(--mono);font-size:11px;color:var(--muted)">DR ${b.totalDebits} / CR ${b.totalCredits}</div></div>`;}
+      else el.innerHTML=`<div class="em">${r.data.detail||'Error'}</div>`;
+    }
+
+    async function getHistory(){
+      const code=document.getElementById('gh-code').value.trim().toUpperCase();
+      if(!code)return alert('Enter account code.');
+      const r=await api('GET',`/accounts/${code}/history`);
+      const el=document.getElementById('hist-tbl');
+      if(!r.ok){el.style.display='none';return;}
+      el.style.display='block';
+      if(!r.data.length){el.innerHTML='<div style="padding:16px;text-align:center;color:var(--hint);font-family:var(--mono);font-size:12px">No entries</div>';return;}
+      el.innerHTML=`<table class="dt"><thead><tr><th>Side</th><th>Amount</th><th>Description</th><th>Date</th></tr></thead><tbody>${r.data.map(e=>`<tr><td>${tag(e.side.toLowerCase())}</td><td>${amt(e.amount)} ${e.currency}</td><td style="color:var(--muted)">${e.description}</td><td style="color:var(--hint)">${fmtD(e.postedAt)}</td></tr>`).join('')}</tbody></table>`;
+    }
+
+    async function closeAccount(){
+      const code=document.getElementById('cla-code').value.trim().toUpperCase();
+      if(!code)return alert('Enter account code.');
+      if(!confirm(`Close account ${code}?`))return;
+      await api('DELETE',`/accounts/${code}`);
+    }
+
+    let lc2=0;
+    function addLine(){
+      const id=++lc2,row=document.createElement('div');
+      row.className='lr';row.id='lr-'+id;
+      row.innerHTML=`<input placeholder="CASH" style="text-transform:uppercase" id="la-${id}"/><select id="ls-${id}"><option value="DEBIT">DR</option><option value="CREDIT">CR</option></select><input type="number" step="0.01" min="0.01" placeholder="0.00" id="lv-${id}" oninput="upBal()"/><button class="rl" onclick="rmLine(${id})">×</button>`;
+      document.getElementById('lines-ed').appendChild(row);upBal();
+    }
+    function rmLine(id){document.getElementById('lr-'+id)?.remove();upBal();}
+    function upBal(){
+      let dr=0,cr=0;
+      document.querySelectorAll('[id^="ls-"]').forEach(s=>{const id=s.id.replace('ls-',''),v=parseFloat(document.getElementById('lv-'+id)?.value)||0;s.value==='DEBIT'?dr+=v:cr+=v;});
+      const el=document.getElementById('je-check');
+      if(!dr&&!cr){el.textContent='';return;}
+      const diff=Math.abs(dr-cr).toFixed(2);
+      el.innerHTML=dr===cr?`<span class="sm">✓ Balanced — DR ${dr.toFixed(2)} = CR ${cr.toFixed(2)}</span>`:`<span class="em">✗ Out of balance by ${diff} — DR ${dr.toFixed(2)} / CR ${cr.toFixed(2)}</span>`;
+    }
+
+    async function postEntry(){
+      const description=document.getElementById('je-desc').value.trim();
+      const referenceId=document.getElementById('je-ref').value.trim()||null;
+      if(!description)return alert('Description required.');
+      const lines=[];
+      document.querySelectorAll('[id^="la-"]').forEach(el=>{
+        const id=el.id.replace('la-',''),accountCode=el.value.trim().toUpperCase(),side=document.getElementById('ls-'+id)?.value,amount=parseFloat(document.getElementById('lv-'+id)?.value);
+        const currency=document.getElementById('ca-ccy')?.value||'USD';
+        if(accountCode&&amount>0)lines.push({accountCode,side,amount,currency});
+      });
+      if(lines.length<2)return alert('At least two lines required.');
+      await api('POST','/journal-entries',{description,referenceId,lines});
+    }
+
+    async function doTransfer(){
+      const fromAccount=document.getElementById('tr-from').value.trim().toUpperCase();
+      const toAccount=document.getElementById('tr-to').value.trim().toUpperCase();
+      const amount=parseFloat(document.getElementById('tr-amount').value);
+      const currency=document.getElementById('tr-ccy').value;
+      const description=document.getElementById('tr-desc').value.trim();
+      const referenceId=document.getElementById('tr-ref').value.trim()||null;
+      if(!fromAccount||!toAccount||!amount||!description)return alert('All fields required.');
+      await api('POST','/transfers',{fromAccount,toAccount,amount,currency,description,referenceId});
+    }
+
+    async function reverseEntry(){
+      const id=document.getElementById('rv-id').value.trim();
+      const reason=document.getElementById('rv-reason').value.trim();
+      if(!id)return alert('Journal entry ID required.');
+      await api('POST',`/journal-entries/${id}/reverse?reason=${encodeURIComponent(reason||'Reversed')}`);
+    }
+
+    async function loadTrialBalance(){
+      const currency=document.getElementById('tb-ccy').value;
+      const r=await api('GET',`/trial-balance?currency=${currency}`);
+      if(!r.ok)return;
+      const tb=r.data;
+      document.getElementById('tb-stats').style.display='block';
+      document.getElementById('tb-totals').innerHTML=`<div class="tbst"><div class="tbsl">Total Debits</div><div class="tbsv tb-dr">${Number(tb.totalDebits).toFixed(2)}</div></div><div class="tbst"><div class="tbsl">Total Credits</div><div class="tbsv tb-cr">${Number(tb.totalCredits).toFixed(2)}</div></div><div class="tbst"><div class="tbsl">Status</div><div class="tbsv ${tb.balanced?'tb-cr':'tb-dr'}">${tb.balanced?'✓ BALANCED':'✗ UNBALANCED'}</div></div>`;
+      const tbl=document.getElementById('tb-tbl');tbl.style.display='block';
+      const rows=(tb.accounts||[]);
+      if(!rows.length){tbl.innerHTML='<div style="padding:16px;text-align:center;color:var(--hint);font-family:var(--mono);font-size:12px">No accounts</div>';return;}
+      tbl.innerHTML=`<table class="dt"><thead><tr><th>Code</th><th>Type</th><th>Debits</th><th>Credits</th><th>Balance</th></tr></thead><tbody>${rows.map(a=>`<tr><td><span class="cv">${a.accountCode}</span></td><td>${tag(a.accountType)}</td><td style="color:var(--purple)">${Number(a.totalDebits).toFixed(2)}</td><td style="color:var(--green)">${Number(a.totalCredits).toFixed(2)}</td><td>${amt(a.balance)}</td></tr>`).join('')}</tbody></table>`;
+    }
+
+    // ═══ WALLETS ═══
+    async function listWallets(){
+      const owner=document.getElementById('wl-owner').value.trim();
+      if(!owner)return alert('Enter owner ID.');
+      const r=await api('GET',`/wallets/owner/${encodeURIComponent(owner)}`);
+      const el=document.getElementById('wl-tbl');
+      if(!r.ok){el.style.display='none';return;}
+      el.style.display='block';
+      if(!r.data.length){el.innerHTML='<div style="padding:16px;text-align:center;color:var(--hint);font-family:var(--mono);font-size:12px">No wallets found</div>';return;}
+      el.innerHTML=`<table class="dt"><thead><tr><th>ID <span style="color:var(--hint);font-weight:400">(click to copy)</span></th><th>Name</th><th>CCY</th><th>Balance</th><th>Status</th><th>Transactions</th></tr></thead><tbody>${r.data.map(w=>`<tr><td><span class="cv" style="cursor:pointer;user-select:all;font-size:11px" onclick="copyId('${w.id}',event)" title="${w.id}">${w.id.slice(0,8)}<span style="color:var(--hint)">…</span></span></td><td>${w.name}</td><td>${w.currency}</td><td>${amt(w.balance)} ${w.currency}</td><td>${tag(w.status==='OPEN'?'open':'closed')}</td><td style="color:var(--muted)">${w.transactionCount}</td></tr>`).join('')}</tbody></table>`;
+    }
+
+    async function createWallet(){
+      const ownerId=document.getElementById('wc-owner').value.trim();
+      const name=document.getElementById('wc-name').value.trim();
+      const currency=document.getElementById('wc-ccy').value;
+      const od=document.getElementById('wc-od').value;
+      const overdraftLimit=od?parseFloat(od):null;
+      if(!ownerId||!name)return alert('Owner ID and Name required.');
+      const r=await api('POST','/wallets',{ownerId,name,currency,overdraftLimit});
+      const el=document.getElementById('wc-res');
+      if(r.ok){const w=r.data;el.innerHTML=`<div class="bc"><div class="bcl">Wallet created</div><div style="font-family:var(--mono);font-size:13px;color:var(--teal);margin-bottom:6px">${w.id}</div><div style="font-family:var(--mono);font-size:11px;color:var(--muted)">${w.name} · ${w.currency} · ${tag('open')}</div></div>`;}
+      else el.innerHTML=`<div class="em">${r.data.detail||'Error'}</div>`;
+    }
+
+    async function walletBalance(){
+      const id=document.getElementById('wb-id').value.trim();
+      const asOf=document.getElementById('wb-asof').value.trim();
+      if(!id)return alert('Enter wallet ID.');
+      const r=await api('GET',`/wallets/${id}/balance`+(asOf?`?asOf=${encodeURIComponent(asOf)}`:''));
+      const el=document.getElementById('wb-res');
+      if(r.ok){const b=r.data;el.innerHTML=`<div class="bc"><div class="bcl">Available balance</div><div class="bcv">${b.currency} ${amt(b.balance)}</div><div style="margin-top:8px;font-family:var(--mono);font-size:11px;color:var(--muted)">Total credits: ${b.totalCredits} / Total debits: ${b.totalDebits}</div></div>`;}
+      else el.innerHTML=`<div class="em">${r.data.detail||'Error'}</div>`;
+    }
+
+    async function walletStatement(){
+      const id=document.getElementById('wst-id').value.trim();
+      if(!id)return alert('Enter wallet ID.');
+      const r=await api('GET',`/wallets/${id}/statement`);
+      const el=document.getElementById('wst-tbl');
+      if(!r.ok){el.style.display='none';return;}
+      el.style.display='block';
+      if(!r.data.length){el.innerHTML='<div style="padding:16px;text-align:center;color:var(--hint);font-family:var(--mono);font-size:12px">No transactions</div>';return;}
+      el.innerHTML=`<table class="dt"><thead><tr><th>Type</th><th>Side</th><th>Amount</th><th>Balance After</th><th>Description</th><th>Date</th></tr></thead><tbody>${r.data.map(l=>{const tx=l.transaction;return`<tr><td style="color:var(--amber);font-size:11px">${tx.type}</td><td>${tag(tx.side.toLowerCase())}</td><td>${amt(tx.amount)} ${tx.currency}</td><td>${amt(l.balanceAfter)} ${l.currency}</td><td style="color:var(--muted);max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${tx.description}</td><td style="color:var(--hint);font-size:10px">${fmtD(tx.createdAt)}</td></tr>`;}).join('')}</tbody></table>`;
+    }
+
+    async function walletDeposit(){
+      const walletId=document.getElementById('wdep-id').value.trim();
+      const amount=parseFloat(document.getElementById('wdep-amt').value);
+      const currency=document.getElementById('wdep-ccy').value;
+      const referenceId=document.getElementById('wdep-ref').value.trim()||null;
+      if(!walletId||!amount)return alert('Wallet ID and amount required.');
+      await api('POST',`/wallets/${walletId}/deposit`,{amount,currency,referenceId});
+    }
+
+    async function walletWithdraw(){
+      const walletId=document.getElementById('wwd-id').value.trim();
+      const amount=parseFloat(document.getElementById('wwd-amt').value);
+      const currency=document.getElementById('wwd-ccy').value;
+      const referenceId=document.getElementById('wwd-ref').value.trim()||null;
+      if(!walletId||!amount)return alert('Wallet ID and amount required.');
+      await api('POST',`/wallets/${walletId}/withdraw`,{amount,currency,referenceId});
+    }
+
+    async function walletSend(){
+      const walletId=document.getElementById('wsp-id').value.trim();
+      const amount=parseFloat(document.getElementById('wsp-amt').value);
+      const currency=document.getElementById('wsp-ccy').value;
+      const description=document.getElementById('wsp-desc').value.trim();
+      const referenceId=document.getElementById('wsp-ref').value.trim()||null;
+      if(!walletId||!amount||!description)return alert('Wallet ID, amount, and description required.');
+      await api('POST',`/wallets/${walletId}/send`,{amount,currency,description,referenceId});
+    }
+
+    async function walletReceive(){
+      const walletId=document.getElementById('wrp-id').value.trim();
+      const amount=parseFloat(document.getElementById('wrp-amt').value);
+      const currency=document.getElementById('wrp-ccy').value;
+      const description=document.getElementById('wrp-desc').value.trim();
+      const referenceId=document.getElementById('wrp-ref').value.trim()||null;
+      if(!walletId||!amount||!description)return alert('Wallet ID, amount, and description required.');
+      await api('POST',`/wallets/${walletId}/receive`,{amount,currency,description,referenceId});
+    }
+
+    async function walletFee(){
+      const walletId=document.getElementById('wfee-id').value.trim();
+      const amount=parseFloat(document.getElementById('wfee-amt').value);
+      const currency=document.getElementById('wfee-ccy').value;
+      const transactionType=document.getElementById('wfee-type').value;
+      const description=document.getElementById('wfee-desc').value.trim();
+      if(!walletId||!amount||!description)return alert('Wallet ID, amount, and description required.');
+      await api('POST',`/wallets/${walletId}/fee`,{amount,currency,description,transactionType});
+    }
+
+    // ── Transaction log panel ──
+    let allTxns=[];
+
+    async function loadTransactions(){
+      const id=document.getElementById('wtxns-id').value.trim();
+      if(!id)return alert('Enter wallet ID.');
+      const r=await api('GET',`/wallets/${id}/transactions`);
+      const el=document.getElementById('wtxns-tbl');
+      if(!r.ok){el.style.display='none';return;}
+      allTxns=r.data;
+      document.getElementById('wtxns-filter').value='';
+      renderTxnTable(allTxns, el);
+      document.getElementById('wtxns-hint').textContent=allTxns.length+' transaction'+(allTxns.length!==1?'s':'');
+    }
+
+    function filterTransactions(){
+      const type=document.getElementById('wtxns-filter').value;
+      const filtered=type?allTxns.filter(t=>t.type===type):allTxns;
+      const el=document.getElementById('wtxns-tbl');
+      renderTxnTable(filtered,el);
+      document.getElementById('wtxns-hint').textContent=filtered.length+(type?' matching':'')+' transaction'+(filtered.length!==1?'s':'');
+    }
+
+    function renderTxnTable(txns, el){
+      el.style.display='block';
+      if(!txns.length){el.innerHTML='<div style="padding:16px;text-align:center;color:var(--hint);font-family:var(--mono);font-size:12px">No transactions</div>';return;}
+      const isDebit=t=>t.side==='DEBIT';
+      el.innerHTML=`<table class="dt"><thead><tr>
+        <th>ID <span style="color:var(--hint);font-weight:400">(click to copy)</span></th>
+        <th>Type</th><th>Side</th><th>Amount</th><th>Description</th><th>Ref ID</th><th>Date</th>
+      </tr></thead><tbody>${txns.map(t=>`<tr style="cursor:${isDebit(t)?'pointer':'default'};${isDebit(t)?'':'opacity:.6'}" onclick="${isDebit(t)?`prefillRefund('${t.id}','${t.amount}','${t.currency}')`:'void 0'}" title="${isDebit(t)?'Click to pre-fill refund panel':'Credits cannot be refunded'}">
+        <td><span class="cv" style="cursor:pointer;user-select:all" onclick="copyId('${t.id}',event)" title="Click to copy">${t.id.slice(0,8)}<span style="color:var(--hint)">…</span></span></td>
+        <td style="color:var(--amber);font-size:11px">${t.type}</td>
+        <td>${tag(t.side.toLowerCase())}</td>
+        <td>${amt(t.amount)} ${t.currency}</td>
+        <td style="color:var(--muted);max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.description}</td>
+        <td style="color:var(--hint);font-size:10px;max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.referenceId||'—'}</td>
+        <td style="color:var(--hint);font-size:10px">${fmtD(t.createdAt)}</td>
+      </tr>`).join('')}</tbody></table>`;
+    }
+
+    function copyId(id, e){
+      e.stopPropagation();
+      navigator.clipboard.writeText(id).catch(()=>{});
+      const el=e.target;
+      const orig=el.textContent;
+      el.textContent='copied!';el.style.color='var(--green)';
+      setTimeout(()=>{el.textContent=orig;el.style.color='';},1200);
+    }
+
+    function prefillRefund(txId, amount, currency){
+      // Switch to refund panel
+      show('wrf', document.querySelector('.ni[onclick*="wrf"]'));
+      // Copy wallet id over
+      const wid=document.getElementById('wtxns-id').value;
+      if(wid) document.getElementById('wrf-id').value=wid;
+      document.getElementById('wrf-txid').value=txId;
+      document.getElementById('wrf-amt').value=amount;
+      // set currency select
+      const sel=document.getElementById('wrf-ccy');
+      for(let i=0;i<sel.options.length;i++){if(sel.options[i].value===currency){sel.selectedIndex=i;break;}}
+      genRef('wrf-ref');
+    }
+
+    // ── Refund panel inline loader ──
+    async function loadRefundableTxns(){
+      const id=document.getElementById('wrf-id').value.trim();
+      if(!id)return alert('Enter wallet ID first.');
+      const r=await api('GET',`/wallets/${id}/transactions`);
+      if(!r.ok)return;
+      const debits=r.data.filter(t=>t.side==='DEBIT');
+      const wrap=document.getElementById('wrf-txns-wrap');
+      const tbl=document.getElementById('wrf-txns-tbl');
+      wrap.style.display='block';
+      if(!debits.length){tbl.innerHTML='<div style="padding:12px;text-align:center;color:var(--hint);font-family:var(--mono);font-size:12px">No debit transactions found</div>';return;}
+      tbl.innerHTML=`<table class="dt"><thead><tr><th>Select</th><th>ID</th><th>Type</th><th>Amount</th><th>Description</th><th>Date</th></tr></thead>
+      <tbody>${debits.map(t=>`<tr style="cursor:pointer" onclick="selectRefundTx('${t.id}','${t.amount}','${t.currency}',this)">
+        <td><span id="sel-${t.id}" style="font-family:var(--mono);font-size:12px;color:var(--hint)">○</span></td>
+        <td><span class="cv" style="font-size:11px">${t.id.slice(0,8)}<span style="color:var(--hint)">…</span></span></td>
+        <td style="color:var(--amber);font-size:11px">${t.type}</td>
+        <td>${amt(t.amount)} ${t.currency}</td>
+        <td style="color:var(--muted);max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.description}</td>
+        <td style="color:var(--hint);font-size:10px">${fmtD(t.createdAt)}</td>
+      </tr>`).join('')}</tbody></table>`;
+    }
+
+    function selectRefundTx(txId, amount, currency, row){
+      // Clear previous selection
+      document.querySelectorAll('#wrf-txns-tbl tr').forEach(r=>{r.style.background='';const s=r.querySelector('[id^="sel-"]');if(s){s.textContent='○';s.style.color='var(--hint)';}});
+      row.style.background='var(--bg3)';
+      const sel=document.getElementById('sel-'+txId);
+      if(sel){sel.textContent='●';sel.style.color='var(--teal)';}
+      document.getElementById('wrf-txid').value=txId;
+      document.getElementById('wrf-amt').value=amount;
+      const ccySel=document.getElementById('wrf-ccy');
+      for(let i=0;i<ccySel.options.length;i++){if(ccySel.options[i].value===currency){ccySel.selectedIndex=i;break;}}
+    }
+
+    async function walletRefund(){
+      const walletId=document.getElementById('wrf-id').value.trim();
+      const txId=document.getElementById('wrf-txid').value.trim();
+      const amount=parseFloat(document.getElementById('wrf-amt').value);
+      const currency=document.getElementById('wrf-ccy').value;
+      const referenceId=document.getElementById('wrf-ref').value.trim()||null;
+      if(!walletId||!txId||!amount)return alert('Wallet ID, transaction ID, and amount required.');
+      await api('POST',`/wallets/${walletId}/refund/${txId}`,{amount,currency,referenceId});
+    }
+
+    async function walletTransfer(){
+      const fromWalletId=document.getElementById('wtr-from').value.trim();
+      const toWalletId=document.getElementById('wtr-to').value.trim();
+      const amount=parseFloat(document.getElementById('wtr-amt').value);
+      const currency=document.getElementById('wtr-ccy').value;
+      const description=document.getElementById('wtr-desc').value.trim();
+      const referenceId=document.getElementById('wtr-ref').value.trim()||null;
+      if(!fromWalletId||!toWalletId||!amount||!description)return alert('All fields required.');
+      await api('POST','/wallets/transfer',{fromWalletId,toWalletId,amount,currency,description,referenceId});
+    }
+
+    async function closeWallet(){
+      const id=document.getElementById('wcl-id').value.trim();
+      if(!id)return alert('Enter wallet ID.');
+      if(!confirm('Close this wallet? Balance must be zero.'))return;
+      await api('DELETE',`/wallets/${id}`);
+    }
+
+    // ═══ SUBSCRIPTIONS ═══
+    async function loadPlans(){
+      const r=await api('GET','/subscriptions/plans');
+      const el=document.getElementById('plan-cards');
+      if(!r.ok)return;
+      const plans=r.data;
+      if(!plans.length){el.innerHTML='<div style="color:var(--hint);font-family:var(--mono);font-size:12px">No active plans</div>';return;}
+      el.innerHTML=plans.map(p=>{
+        const price=p.price==0?'Free':'$'+Number(p.price).toFixed(2);
+        const txl=p.monthlyTransactionLimit<0?'Unlimited':p.monthlyTransactionLimit+'/mo';
+        return`<div class="pcard" onclick="selPlan('${p.code}',this)"><div class="pname">${p.name}</div><div class="pprice">${price}</div><div class="pcycle">${p.billingCycle} · ${p.trialEnabled?p.trialDays+'-day trial':'No trial'}</div><div class="pfeat"><span>${txl}</span> tx · <span>$${Number(p.dailyTransferLimit).toFixed(0)}</span> limit<br/>FX: <span>${p.fxEnabled?'Yes':'No'}</span> · Wallets: <span>${p.maxWallets<0?'∞':p.maxWallets}</span></div></div>`;
+      }).join('');
+    }
+
+    function selPlan(code,el){
+      document.querySelectorAll('.pcard').forEach(c=>c.classList.remove('sel'));
+      el.classList.add('sel');
+      const sel=document.getElementById('ss-plan');
+      if(sel)for(let i=0;i<sel.options.length;i++){if(sel.options[i].value===code){sel.selectedIndex=i;break;}}
+    }
+
+    async function subscribePlan(){
+      const walletId=document.getElementById('ss-wallet').value.trim();
+      const planCode=document.getElementById('ss-plan').value;
+      if(!walletId)return alert('Enter wallet ID.');
+      await api('POST',`/subscriptions/wallets/${walletId}/subscribe`,{planCode});
+    }
+
+    async function viewSubscription(){
+      const walletId=document.getElementById('sv-wallet').value.trim();
+      if(!walletId)return alert('Enter wallet ID.');
+      const r=await api('GET',`/subscriptions/wallets/${walletId}`);
+      const el=document.getElementById('sv-res');
+      if(!r.ok){el.innerHTML=`<div class="em">${r.data.detail||'Not found'}</div>`;return;}
+      const s=r.data;
+      el.innerHTML=`<div class="fc"><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;font-family:var(--mono);font-size:12px">
+        <div><div class="bcl">Plan</div><div style="color:var(--purple);font-size:15px;font-weight:600">${s.planName}</div><div style="color:var(--hint)">${s.planCode}</div></div>
+        <div><div class="bcl">Status</div><div style="margin-top:5px">${tag((s.status||'').toLowerCase())}</div></div>
+        <div><div class="bcl">Failed billing</div><div style="color:${s.failedBillingAttempts>0?'var(--red)':'var(--green)'};font-size:20px;font-weight:600">${s.failedBillingAttempts}</div></div>
+        <div><div class="bcl">Period start</div><div style="color:var(--muted)">${fmtD(s.currentPeriodStart)}</div></div>
+        <div><div class="bcl">Period end</div><div style="color:var(--muted)">${fmtD(s.currentPeriodEnd)}</div></div>
+        <div><div class="bcl">Tx used this period</div><div style="color:var(--amber);font-size:20px;font-weight:600">${s.transactionsThisPeriod}</div></div>
+        ${s.trialEndsAt?`<div><div class="bcl">Trial ends</div><div style="color:var(--blue)">${fmtD(s.trialEndsAt)}</div></div>`:''}
+        ${s.lastBilledAt?`<div><div class="bcl">Last billed</div><div style="color:var(--muted)">${fmtD(s.lastBilledAt)}</div></div>`:''}
+      </div></div>`;
+    }
+
+    async function changePlan(){
+      const walletId=document.getElementById('sch-wallet').value.trim();
+      const planCode=document.getElementById('sch-plan').value;
+      if(!walletId)return alert('Enter wallet ID.');
+      await api('POST',`/subscriptions/wallets/${walletId}/change`,{planCode});
+    }
+
+    async function billWallet(){
+      const walletId=document.getElementById('sbill-wallet').value.trim();
+      if(!walletId)return alert('Enter wallet ID.');
+      await api('POST',`/subscriptions/wallets/${walletId}/bill`);
+    }
+
+    async function cancelSubscription(){
+      const walletId=document.getElementById('scan-wallet').value.trim();
+      if(!walletId)return alert('Enter wallet ID.');
+      if(!confirm('Cancel this subscription?'))return;
+      await api('POST',`/subscriptions/wallets/${walletId}/cancel`);
+    }
+
+    async function reactivateSubscription(){
+      const walletId=document.getElementById('srea-wallet').value.trim();
+      if(!walletId)return alert('Enter wallet ID.');
+      await api('POST',`/subscriptions/wallets/${walletId}/reactivate`);
+    }
+
+    async function ownerSubscriptions(){
+      const ownerId=document.getElementById('sown-owner').value.trim();
+      if(!ownerId)return alert('Enter owner ID.');
+      const r=await api('GET',`/subscriptions/owner/${encodeURIComponent(ownerId)}`);
+      const el=document.getElementById('sown-tbl');
+      if(!r.ok){el.style.display='none';return;}
+      el.style.display='block';
+      if(!r.data.length){el.innerHTML='<div style="padding:16px;text-align:center;color:var(--hint);font-family:var(--mono);font-size:12px">No subscriptions</div>';return;}
+      el.innerHTML=`<table class="dt"><thead><tr><th>Wallet</th><th>Plan</th><th>Status</th><th>Period End</th><th>Tx Used</th></tr></thead><tbody>${r.data.map(s=>`<tr><td style="color:var(--hint);font-size:11px">${s.walletId.slice(0,8)}…</td><td style="color:var(--purple);font-weight:600">${s.planName}</td><td>${tag((s.status||'').toLowerCase())}</td><td style="color:var(--muted);font-size:11px">${fmtD(s.currentPeriodEnd)}</td><td style="color:var(--amber)">${s.transactionsThisPeriod}</td></tr>`).join('')}</tbody></table>`;
+    }
+
+    async function billingRun(){
+      const r=await api('POST','/subscriptions/billing/run');
+      const el=document.getElementById('srun-res');
+      if(r.ok){const s=r.data;el.innerHTML=`<div class="bcg"><div class="bc"><div class="bcl">Succeeded</div><div style="font-family:var(--mono);font-size:28px;font-weight:600;color:var(--green)">${s.succeeded}</div></div><div class="bc"><div class="bcl">Failed</div><div style="font-family:var(--mono);font-size:28px;font-weight:600;color:var(--red)">${s.failed}</div></div><div class="bc"><div class="bcl">Skipped</div><div style="font-family:var(--mono);font-size:28px;font-weight:600;color:var(--muted)">${s.skipped}</div></div></div>`;}
+      else el.innerHTML=`<div class="em">${r.data.detail||'Error'}</div>`;
+    }
+
+    // Init
+    addLine();addLine();
+</script>
+</body>
+</html>

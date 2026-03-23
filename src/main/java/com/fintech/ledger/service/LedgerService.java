@@ -1,8 +1,11 @@
 package com.fintech.ledger.service;
 
+import com.fintech.ledger.enums.AccountType;
+import com.fintech.ledger.enums.Side;
 import com.fintech.ledger.exception.AccountNotFoundException;
 import com.fintech.ledger.exception.DuplicateReferenceException;
 import com.fintech.ledger.model.*;
+import com.fintech.ledger.model.ledger.*;
 import com.fintech.ledger.repository.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -89,7 +92,7 @@ public class LedgerService {
      * @param builder      Callback that adds debit/credit lines
      * @return The saved, posted JournalEntry
      * @throws DuplicateReferenceException if referenceId was used before
-     * @throws ImbalancedEntryException    if SUM(debits) != SUM(credits)
+//     * @throws ImbalancedEntryException    if SUM(debits) != SUM(credits)
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public JournalEntry post(String description, String referenceId,

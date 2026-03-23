@@ -1,4 +1,6 @@
-package com.fintech.ledger.model;
+package com.fintech.ledger.model.ledger;
+
+import com.fintech.ledger.model.Money;
 
 import java.time.Instant;
 import java.util.List;
@@ -11,7 +13,7 @@ import java.util.List;
  */
 public record TrialBalance(
     List<AccountBalance> accounts,
-    Money   totalDebits,
+    Money totalDebits,
     Money   totalCredits,
     Instant asOf
 ) {

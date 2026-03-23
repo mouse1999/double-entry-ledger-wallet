@@ -1,4 +1,4 @@
 package com.fintech.ledger.subscription;
 
-public class PlatformPlan {
+public class SubscriptionServiceTest {
 }

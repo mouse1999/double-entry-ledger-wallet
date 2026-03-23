@@ -1,4 +1,6 @@
-package com.fintech.ledger.model;
+package com.fintech.ledger.model.ledger;
+
+import com.fintech.ledger.model.Money;
 
 import java.time.Instant;
 
@@ -10,7 +12,7 @@ import java.time.Instant;
  */
 public record AccountBalance(
     Account account,
-    Money   totalDebits,
+    Money totalDebits,
     Money   totalCredits,
     Money   balance,        // Signed: positive = normal direction for this account type
     int     entryCount,

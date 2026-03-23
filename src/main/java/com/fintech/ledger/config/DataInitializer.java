@@ -1,7 +1,11 @@
 package com.fintech.ledger.config;
 
+import com.fintech.ledger.enums.AccountType;
 import com.fintech.ledger.model.*;
+import com.fintech.ledger.model.ledger.Account;
+import com.fintech.ledger.model.ledger.TrialBalance;
 import com.fintech.ledger.service.LedgerService;
+import lombok.extern.slf4j.Slf4j;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -24,9 +28,8 @@ import org.springframework.stereotype.Component;
  *           via application-test.properties without modifying production code.
  */
 @Component
+@Slf4j
 public class DataInitializer implements CommandLineRunner {
-
-    private static final Logger log = LoggerFactory.getLogger(DataInitializer.class);
 
     private final LedgerService ledger;
 

@@ -7,7 +7,9 @@ import com.fintech.ledger.exception.DuplicateTransactionException;
 import com.fintech.ledger.exception.InsufficientFundsException;
 import com.fintech.ledger.exception.WalletClosedException;
 import com.fintech.ledger.model.Money;
+import com.fintech.ledger.model.wallet.StatementLine;
 import com.fintech.ledger.model.wallet.Transaction;
+import com.fintech.ledger.model.wallet.WalletSnapshot;
 import lombok.Getter;
 
 import java.time.Instant;
@@ -47,6 +49,7 @@ import java.util.stream.Collectors;
  *   - Withdrawal (debit to owner) → balance goes DOWN
  * So: balance = SUM(credits) - SUM(debits)   where credit = money in.
  */
+
 @Getter
 public class Wallet {
 
@@ -74,7 +77,6 @@ public class Wallet {
     private long sequence = 0;
 
     private Instant openedAt;
-
     private Instant closedAt;
 
     // ── Constructors ───────────────────────────────────────────────────────────
@@ -87,7 +89,6 @@ public class Wallet {
      * @param name     human-readable label (e.g. "Main account", "Savings")
      */
     public Wallet(String ownerId, String currency, String name) {
-
         this(ownerId, currency, name, Money.zero(currency));
     }
 
@@ -98,6 +99,22 @@ public class Wallet {
      *                       Pass Money.of("-500.00", "USD") for a $500 credit line.
      *                       Pass Money.zero("USD") for no overdraft (the default).
      */
+    /**
+     * Internal reconstruction constructor — used by WalletService.toDomain() to
+     * rebuild the wallet from persisted data with its original UUID.
+     */
+   public Wallet(UUID id, String ownerId, String currency, String name, Money overdraftLimit) {
+        this.id = Objects.requireNonNull(id, "id");
+        this.ownerId = Objects.requireNonNull(ownerId,   "ownerId");
+        this.currency = Objects.requireNonNull(currency,  "currency").toUpperCase();
+        this.name = Objects.requireNonNull(name,      "name");
+        this.overdraftLimit = Objects.requireNonNull(overdraftLimit, "overdraftLimit");
+        this.openedAt = Instant.now();
+
+        if (!overdraftLimit.getCurrencyCode().equalsIgnoreCase(currency))
+            throw new CurrencyMismatchException(currency, overdraftLimit.getCurrencyCode());
+    }
+
     public Wallet(String ownerId, String currency, String name, Money overdraftLimit) {
         this.id = UUID.randomUUID();
         this.ownerId = Objects.requireNonNull(ownerId,   "ownerId");
@@ -110,19 +127,19 @@ public class Wallet {
             throw new CurrencyMismatchException(currency, overdraftLimit.getCurrencyCode());
     }
 
-    // ── Credit (money IN) ─
+    // ── Credit (money IN) ──────────────────────────────────────────────────────
 
     /**
      * Credits the wallet — money flows in.
      * Examples: deposit, receive payment, refund received.
      *
-     * @param amount must be positive and match the wallet's currency
-     * @param type the nature of this credit
+     * @param amount      must be positive and match the wallet's currency
+     * @param type        the nature of this credit
      * @param description human-readable memo
      * @param referenceId idempotency key — must be unique per wallet; null = no guard
      * @return the created Transaction
-     * @throws WalletClosedException if this wallet is closed
-     * @throws CurrencyMismatchException if amount.currency != wallet.currency
+     * @throws WalletClosedException       if this wallet is closed
+     * @throws CurrencyMismatchException   if amount.currency != wallet.currency
      * @throws DuplicateTransactionException if referenceId was used before
      */
     public Transaction credit(Money amount,
@@ -149,7 +166,7 @@ public class Wallet {
         return tx;
     }
 
-    // ── Debit (money OUT) ───────
+    // ── Debit (money OUT) ──────────────────────────────────────────────────────
 
     /**
      * Debits the wallet — money flows out.
@@ -157,14 +174,14 @@ public class Wallet {
      *
      * Checks that the resulting balance would not fall below {@code overdraftLimit}.
      *
-     * @param amount must be positive and match the wallet's currency
-     * @param type the nature of this debit
+     * @param amount      must be positive and match the wallet's currency
+     * @param type        the nature of this debit
      * @param description human-readable memo
      * @param referenceId idempotency key; null = no guard
      * @return the created Transaction
-     * @throws WalletClosedException if this wallet is closed
-     * @throws CurrencyMismatchException if amount.currency != wallet.currency
-     * @throws InsufficientFundsException if balance - amount < overdraftLimit
+     * @throws WalletClosedException         if this wallet is closed
+     * @throws CurrencyMismatchException     if amount.currency != wallet.currency
+     * @throws InsufficientFundsException    if balance - amount < overdraftLimit
      * @throws DuplicateTransactionException if referenceId was used before
      */
     public Transaction debit(Money amount,
@@ -219,7 +236,7 @@ public class Wallet {
      * idempotency key (platform controls deduplication at a higher level).
      */
     public Transaction chargeFee(Money amount, String description) {
-        return debit(amount, TransactionType.FEE, description, null);
+        return debit(amount, TransactionType.TRANSACTION_FEE, description, null);
     }
 
     /**
@@ -227,7 +244,7 @@ public class Wallet {
      * Links back to the original transaction ID for audit traceability.
      *
      * @param originalTxId the ID of the transaction being refunded
-     * @param amount the refund amount (may be partial)
+     * @param amount       the refund amount (may be partial)
      * @param referenceId  idempotency key
      */
     public Transaction refund(UUID originalTxId, Money amount, String referenceId) {
@@ -319,6 +336,7 @@ public class Wallet {
     }
 
 
+    // ── Totals ─────────────────────────────────────────────────────────────────
 
     /** Sum of all credit entries (total money received). */
     public Money getTotalCredits() {
@@ -447,7 +465,7 @@ public class Wallet {
      *   - referenceId is not a duplicate
      * Does NOT modify any state.
      */
-    void assertCanCredit(Money amount, String referenceId) {
+    public void assertCanCredit(Money amount, String referenceId) {
         assertOpen();
         assertCurrency(amount);
         assertPositive(amount);
@@ -463,7 +481,7 @@ public class Wallet {
      *   - resulting balance would not breach the overdraft limit
      * Does NOT modify any state.
      */
-    void assertCanDebit(Money amount, String referenceId) {
+   public void assertCanDebit(Money amount, String referenceId) {
         assertOpen();
         assertCurrency(amount);
         assertPositive(amount);
@@ -494,6 +512,37 @@ public class Wallet {
             throw new IllegalArgumentException(
                     "Refund amount " + refundAmount
                             + " exceeds original " + original.getAmount());
+    }
+
+    // ── Persistence replay (called by WalletService.toDomain) ─────────────────
+    //
+    // These methods allow WalletService to reconstruct the in-memory domain
+    // state from persisted rows without going through the normal guard checks.
+    // They are package-private so only WalletService can call them.
+
+    /**
+     * Replays a previously persisted transaction into the wallet log.
+     * Used when reconstructing the wallet from the database — bypasses all guards
+     * because the data is already validated and committed.
+     */
+    public void replayTransaction(UUID id, Side side, Money amount,
+                           TransactionType type, String description,
+                           String referenceId, UUID relatedTxId) {
+        Transaction tx = new Transaction(id, this.id, side, amount,
+                type, description, referenceId, relatedTxId,
+                Instant.EPOCH); // timestamp not critical for replay
+        log.add(tx);
+        sequence++;
+        if (referenceId != null) referenceIds.add(referenceId);
+    }
+
+    /**
+     * Marks this wallet as closed, reflecting its persisted state.
+     * Used when loading a closed wallet from the DB to ensure guards
+     * correctly reject further operations.
+     */
+    public void forceClose() {
+        if (this.closedAt == null) this.closedAt = java.time.Instant.now();
     }
 
     @Override

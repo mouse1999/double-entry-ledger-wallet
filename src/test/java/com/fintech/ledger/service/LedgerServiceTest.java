@@ -1,13 +1,15 @@
-package com.fintech.ledger;
+package com.fintech.ledger.service;
 
+import com.fintech.ledger.enums.AccountType;
+import com.fintech.ledger.enums.Side;
 import com.fintech.ledger.exception.AccountNotFoundException;
 import com.fintech.ledger.exception.DuplicateReferenceException;
 import com.fintech.ledger.exception.ImbalancedEntryException;
 import com.fintech.ledger.model.*;
+import com.fintech.ledger.model.ledger.*;
 import com.fintech.ledger.repository.AccountRepository;
 import com.fintech.ledger.repository.JournalEntryRepository;
 import com.fintech.ledger.repository.LedgerEntryRepository;
-import com.fintech.ledger.service.LedgerService;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.*;

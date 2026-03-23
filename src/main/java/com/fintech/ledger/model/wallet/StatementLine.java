@@ -1,11 +1,6 @@
 package com.fintech.ledger.model.wallet;
 
 import com.fintech.ledger.model.Money;
+import com.fintech.ledger.model.wallet.Transaction;
 
-/**
- * A single line in a wallet statement: the transaction and the balance
- * that resulted from it.
- * */
-
-public record StatementLine(Transaction transaction, Money balanceAfter) {
-}
+public record StatementLine(Transaction transaction, Money balanceAfter) {}

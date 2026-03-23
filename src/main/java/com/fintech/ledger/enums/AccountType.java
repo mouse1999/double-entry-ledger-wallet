@@ -1,4 +1,7 @@
-package com.fintech.ledger.model;
+package com.fintech.ledger.enums;
+
+import com.fintech.ledger.model.Money;
+import lombok.Getter;
 
 /**
  * The five standard double-entry account types.
@@ -11,20 +14,22 @@ package com.fintech.ledger.model;
  *   EQUITY    → CREDIT
  *   REVENUE   → CREDIT (income increases with a credit)
  */
+
+@Getter
 public enum AccountType {
 
-    ASSET    (Side.DEBIT,  "Asset"),
+    ASSET(Side.DEBIT,  "Asset"),
     LIABILITY(Side.CREDIT, "Liability"),
-    EQUITY   (Side.CREDIT, "Equity"),
-    REVENUE  (Side.CREDIT, "Revenue"),
-    EXPENSE  (Side.DEBIT,  "Expense");
+    EQUITY(Side.CREDIT, "Equity"),
+    REVENUE(Side.CREDIT, "Revenue"),
+    EXPENSE(Side.DEBIT,  "Expense");
 
-    private final Side   normalBalance;
+    private final Side normalBalance;
     private final String displayName;
 
     AccountType(Side normalBalance, String displayName) {
         this.normalBalance = normalBalance;
-        this.displayName   = displayName;
+        this.displayName = displayName;
     }
 
     /**
@@ -38,6 +43,5 @@ public enum AccountType {
         };
     }
 
-    public Side   getNormalBalance() { return normalBalance; }
-    public String getDisplayName()   { return displayName; }
+
 }

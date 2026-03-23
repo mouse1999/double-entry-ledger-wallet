@@ -3,6 +3,7 @@ package com.fintech.ledger.subscription;
 import com.fintech.ledger.enums.BillingCycle;
 import com.fintech.ledger.model.Money;
 import lombok.Builder;
+import lombok.Getter;
 
 import java.util.Objects;
 import java.util.UUID;
@@ -22,6 +23,7 @@ import java.util.UUID;
  */
 
 @Builder
+@Getter
 public final class Plan {
 
     // ── Identity ───────────────────────────────────────────────────────────────
@@ -42,7 +44,11 @@ public final class Plan {
     private final boolean fxEnabled;               // access to currency conversion
     private final boolean multiWalletEnabled;      // can hold multiple currencies
     private final int maxWallets;              // -1 = unlimited
-    private final boolean active;                  // false = no new subscriptions
+    private final boolean active;// false = no new subscriptions
+
+    public boolean isFree() {
+        return price.isZero();
+    }
 
 
     /** Returns true if there is no per-transaction limit. */
